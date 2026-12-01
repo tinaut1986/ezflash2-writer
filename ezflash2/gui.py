@@ -441,6 +441,10 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
 
         self.setCentralWidget(root)
+        settings_menu = self.menuBar().addMenu('Ajustes')
+        settings_menu.addAction(QAction('Instantáneas a conservar…', self, triggered=self.ask_snap_keep))
+        settings_menu.addAction(QAction('Abrir carpeta de instantáneas', self, triggered=lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(self.snap_dir()))))
         about = QAction('Acerca de', self, triggered=self.about)
         self.menuBar().addAction(about)
         self.update_buttons()
@@ -463,7 +467,8 @@ class MainWindow(QMainWindow):
         sel = self.selected_row()
         self.remove_btn.setEnabled(ready and sel is not None and sel >= 1)
         self.restore_btn.setEnabled(ready)
-        self.snap_label.setText(f'Instantáneas en {self.snap_dir()}')
+        n = len(edit.list_snapshots(self.snap_dir()))
+        self.snap_label.setText(f'Instantáneas: {n} de {self.snap_keep()} como máximo · {self.snap_dir()}')
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
 
@@ -539,7 +544,12 @@ class MainWindow(QMainWindow):
                 self.append_log(f'Exportado {p}')
             if result:
                 self.done_box('Exportación hecha', '\n'.join(str(p) for p in result), result[0].parent)
-        elif job == 'add':
+        if job in ('add', 'remove'):          # only after a successful edit; failures keep everything
+            gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
+            if gone:
+                self.append_log(f'Borradas {len(gone)} instantánea(s) antiguas (se conservan las '
+                                f'{self.snap_keep()} últimas).')
+        if job == 'add':
             self.append_log(f'«{result["name"]}» añadido en 0x{result["offset"]:07X} y verificado.')
             QMessageBox.information(self, 'Juego añadido',
                                     f'«{result["name"]}» está grabado, verificado y enlazado en la lista.\n\n'
@@ -636,6 +646,16 @@ class MainWindow(QMainWindow):
         if d and items:
             self.settings.setValue('last_dir', d)
             self.start('export', (items, d), progress=True)
+
+    def snap_keep(self):
+        return int(self.settings.value('snap_keep', 10))
+
+    def ask_snap_keep(self):
+        n, ok = QInputDialog.getInt(self, 'Instantáneas', 'Cuántas instantáneas conservar (las más antiguas se '
+                                    'borran tras cada cambio que sale bien):', self.snap_keep(), 1, 1000)
+        if ok:
+            self.settings.setValue('snap_keep', n)
+            self.update_buttons()
 
     def snap_dir(self):
         return self.settings.value('snap_dir', str(pathlib.Path.home() / 'Documents' / 'EZFlash2Writer'))

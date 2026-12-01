@@ -1,2 +1,2 @@
 """EZ-Flash II writer for modern Windows: USB device, firmware, and cart access."""
-__version__ = '0.3.1'
+__version__ = '0.3.2'

@@ -43,6 +43,24 @@ def snapshot_from_image(image, blocks, out_dir, label, sram=None):
     return out
 
 
+def list_snapshots(snap_dir):
+    """Snapshot folders made by this app, oldest first (the timestamp is in the name)."""
+    d = pathlib.Path(snap_dir)
+    if not d.is_dir():
+        return []
+    return sorted(p for p in d.glob('ezflash2-instantanea-*') if (p / 'instantanea.json').is_file())
+
+
+def prune_snapshots(snap_dir, keep):
+    """Delete all but the newest `keep` snapshots. Returns the folders removed."""
+    import shutil
+    snaps = list_snapshots(snap_dir)
+    old = snaps[:-keep] if keep > 0 else snaps
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
+    return old
+
+
 def describe_snapshot(folder):
     manifest = json.loads((pathlib.Path(folder) / 'instantanea.json').read_text())
     return manifest.get('label', ''), len(manifest['blocks']), 'sram' in manifest

@@ -141,6 +141,15 @@ class EZCart:
             self._reg(0xE0, 0)
         return bytes(out)
 
+    def menu_names(self, count, table=0xFA00, end=0x10000):
+        """EZLoader menu names (records 0x18 len text), one per game after the loader."""
+        t = self.read(table, end - table)
+        names, pos = [], 0
+        while len(names) < count and pos + 2 <= len(t) and t[pos] == 0x18:
+            names.append(t[pos + 2:pos + 2 + t[pos + 1]].decode('ascii', 'replace'))
+            pos += 2 + t[pos + 1]
+        return names
+
     def items(self, limit=256):
         """Walk the EZLoader list (see walk/parse_header)."""
         return walk(lambda off: self.read(off, 256), limit)

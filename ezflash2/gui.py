@@ -97,7 +97,8 @@ class Worker(QObject):
         with EZCart() as c:
             if not c.present:
                 return {'present': False, 'items': []}
-            return {'present': True, 'items': c.items()}
+            items = c.items()
+            return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1)}
 
     def job_contacts(self, _):
         return contacts.test()
@@ -179,6 +180,7 @@ class MainWindow(QMainWindow):
         self.busy = False
         self.state = None
         self.items = []
+        self.names = []
 
         self.thread = QThread(self)
         self.worker = Worker()
@@ -256,10 +258,11 @@ class MainWindow(QMainWindow):
         cl.addLayout(edit_row)
         self.usage = QProgressBar(textVisible=False, maximum=CART_BYTES // 1024)
         cl.addWidget(self.usage)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(['Título', 'Código', 'Tamaño', 'Posición', 'Cabecera'])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(['Nombre en el menú', 'Título', 'Código', 'Tamaño', 'Posición',
+                                              'Cabecera'])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, 5):
+        for i in range(1, 6):
             self.table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -361,6 +364,7 @@ class MainWindow(QMainWindow):
             self.show_state(result)
         elif job == 'scan':
             self.items = result['items']
+            self.names = result.get('names', [])
             self.fill_table()
             if not result['present']:
                 self.cart_title.setText('Tarjeta')
@@ -420,13 +424,14 @@ class MainWindow(QMainWindow):
     def fill_table(self):
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
-            cells = [it.title or '(sin título)', it.code, human(it.size), f'0x{it.offset:07X}',
+            menu = '(cargador)' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else '')
+            cells = [menu, it.title or '(sin título)', it.code, human(it.size), f'0x{it.offset:07X}',
                      'OK' if it.header_ok else 'Dañada']
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
-                if c >= 1:
+                if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
-                if c == 4 and not it.header_ok:
+                if c == 5 and not it.header_ok:
                     cell.setForeground(QColor('#d9534f'))
                 self.table.setItem(r, c, cell)
         if not self.items:

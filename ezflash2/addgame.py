@@ -159,8 +159,12 @@ def _program_bits(f, cart, off, new_bytes):
     for i in range(0, b - a, 2):
         if want[i:i + 2] != cur[i:i + 2]:
             data[i:i + 2] = want[i:i + 2]
+    # One program command per 64-byte packet, and only for packets that change: a small multi-packet
+    # program that does not start on a 32 KiB boundary hung the writer firmware twice (2026-12-01).
     f.write_mode()
-    f.program(a, bytes(data))
+    for o in range(0, b - a, PACKET):
+        if data[o:o + PACKET] != b'\xff' * PACKET:
+            f.program(a + o, bytes(data[o:o + PACKET]))
     f.read_mode()
     if cart.read(a, b - a) != bytes(want):
         raise FlashError(f'La verificación falló en 0x{a:07X}.')

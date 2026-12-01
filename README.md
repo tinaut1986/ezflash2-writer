@@ -3,9 +3,9 @@
 A modern Windows 10/11 (64-bit) replacement for the EZ-Flash II USB writer software (EZClient v3.26),
 whose 32-bit unsigned drivers do not load on current Windows.
 
-## App (v0.1, read-only)
+## App (v0.2)
 
-![EZ-Flash II Writer](docs/img/app-0.1.png)
+![EZ-Flash II Writer](docs/img/app-0.2.png)
 
 - Detects the writer (no device / no driver / cold / ready) and loads its firmware by itself when it is plugged in.
 - The firmware is not shipped: the first time, point the app at your EZClient `.zip` (or `ezwinit.sys`); it is
@@ -13,7 +13,10 @@ whose 32-bit unsigned drivers do not load on current Windows.
 - Reads the EZ-Flash II loader list (title, code, size, position, header check) and the used/free space.
 - Full backup (32 MB image read twice and compared, plus each item as `.gba` and a `contents.json` with hashes).
 - Export selected items (each read twice and compared).
-- Does not erase or write the cart yet.
+- Contact test (data lines and high address lines), also run before every read or write.
+- **Add a game** to the end of the list (SRAM or no-save games; FLASH/EEPROM saves are refused for now)
+  and **remove the last game**. Before writing, the erase blocks that will change are saved as a
+  snapshot under `Documents\EZFlash2Writer`; every write is read back and verified.
 
 Setup (once): WinUSB on both `0547:2131` and `0548:1005` with [Zadig](https://zadig.akeo.ie/), then
 

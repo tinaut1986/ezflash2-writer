@@ -1,0 +1,33 @@
+#include <gba_base.h>
+#include <gba_interrupt.h>
+#include <gba_video.h>
+#include "ezcart.h"
+
+#define W16(a) (*(vu16 *)(a))
+
+void ez_reg(u32 addr, u16 value) {
+    W16(0x09FE0000) = 0xD200;
+    W16(0x08000000) = 0x1500;
+    W16(0x08020000) = 0xD200;
+    W16(0x08040000) = 0x1500;
+    W16(addr) = value;
+    W16(0x09FC0000) = 0x1500;
+}
+
+// When this loader was started as an item of the list, the window points at it: show the whole cart.
+void ez_show_cart_start(void) {
+    ez_reg(EZ_MODE, 0xD200);
+    ez_reg(EZ_ROM_WINDOW, 0);
+}
+
+void ez_boot(u32 cart_offset, u32 save_offset_4k) {
+    REG_IME = 0;
+    REG_IE = 0;
+    REG_DISPCNT = LCDC_OFF;
+    ez_reg(EZ_MODE, 0xD200);
+    ez_reg(EZ_SRAM_WINDOW, (u16)save_offset_4k);
+    ez_reg(EZ_ROM_WINDOW, (u16)(cart_offset >> 15));
+    *(vu8 *)0x03007FFA = 0;          // BIOS SoftReset returns to the cart (0x08000000)
+    __asm__ volatile("swi 0x00");    // SoftReset
+    for (;;) {}
+}

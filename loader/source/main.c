@@ -1,7 +1,8 @@
-// EZ-Flash II loader, prototype 0: list and menu only (launching is not wired yet).
+// EZ-Flash II loader, prototype 1: list, menu, A boots the selected game.
 #include <gba.h>
 #include <stdio.h>
 #include "list.h"
+#include "ezcart.h"
 
 #define CART ((const u8 *)0x08000000)
 #define CART_BYTES (32u * 1024 * 1024)
@@ -28,6 +29,7 @@ int main(void) {
     irqInit();
     irqEnable(IRQ_VBLANK);
     consoleDemoInit();
+    ez_show_cart_start();   // no-op in an emulator; on the cart, shows the list even if we were launched as an item
     int n = list_read(CART, CART_BYTES, items, MAX_ITEMS);
     int sel = n > 1 ? 1 : 0;
     draw(n, sel);
@@ -37,5 +39,9 @@ int main(void) {
         u16 k = keysDown();
         if ((k & KEY_DOWN) && sel + 1 < n) draw(n, ++sel);
         if ((k & KEY_UP) && sel > 1) draw(n, --sel);
+        if ((k & KEY_A) && sel > 0 && sel < n) {
+            iprintf("\x1b[19;0H Arrancando %-17.17s", items[sel].name);
+            ez_boot(items[sel].offset, items[sel].save_offset);
+        }
     }
 }

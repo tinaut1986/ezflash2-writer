@@ -142,6 +142,9 @@ def write_items(image, out):
     meta = {'size': len(image), 'crc32': f'{zlib.crc32(image):08X}', 'sha1': hashlib.sha1(image).hexdigest(),
             'items': []}
     for it in items_from_image(image):
+        if it.is_gap:                       # free space: listed, not saved as a game
+            meta['items'].append({'offset': it.offset, 'size': it.size, 'gap': True, 'last': it.last})
+            continue
         data = image[it.offset:it.offset + it.size]
         name = re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.offset:08X} {it.title} {it.code}'.strip()) + '.gba'
         (out / name).write_bytes(data)

@@ -24,6 +24,11 @@ class Item:
     code: str
     last: bool
     header_ok: bool
+    save_units: int = 0     # save space in 4 KiB units (0xBA, low byte as the EZLoader uses it)
+
+    @property
+    def is_gap(self):
+        return self.code == 'FREE'      # a free gap item (see gaps.py)
 
 
 def parse_header(off, h):
@@ -35,7 +40,7 @@ def parse_header(off, h):
     code = h[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace')
     chk = (-sum(h[0xA0:0xBD]) - 0x19) & 0xFF
     return Item(off, size, title, code, h[0xBE] != 0xCE or size == 0,
-                h[4:4 + len(HEADER_LOGO)] == HEADER_LOGO and chk == h[0xBD])
+                h[4:4 + len(HEADER_LOGO)] == HEADER_LOGO and chk == h[0xBD], h[0xBA])
 
 
 def walk(read_header, limit=256):
@@ -113,7 +118,18 @@ class EZCart:
         self.page = page
 
     def read(self, off, n):
-        """Read n bytes at absolute cart offset off (may cross pages)."""
+        """Read n bytes at absolute cart offset off (may cross pages).
+
+        The writer always sends whole 64-byte packets, and WinUSB keeps what a short read leaves in a
+        packet for the next read (its AUTO_FLUSH policy is off by default), which would shift that next
+        read. So only whole, 64-byte aligned packets are ever read here; the caller gets its slice."""
+        a = off // 64 * 64
+        z = (off + n + 63) // 64 * 64
+        if (a, z) != (off, off + n):
+            return self._read(a, z - a)[off - a:off - a + n]
+        return self._read(off, n)
+
+    def _read(self, off, n):
         out = bytearray()
         while n:
             page, inner = divmod(off, PAGE)
@@ -161,7 +177,8 @@ class EZCart:
                 self._reg(0xE0, (offset + o) >> 12)
                 self.w.cmd([0x04, 0x00, 0x00])
                 self.w.dev.write(0x02, piece, timeout=20000)
-                time.sleep(0.02)
+                if not self.w.open_fw:      # the open firmware handles queued data before commands
+                    time.sleep(0.02)
                 self.w.cmd([0x03, 0x00, 0x00])
                 back = bytes(self.w.dev.read(0x82, len(piece), timeout=20000))
                 if back != piece:

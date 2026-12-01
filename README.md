@@ -20,7 +20,13 @@ whose 32-bit unsigned drivers do not load on current Windows.
 - Contact test (data lines and high address lines), also run before every read or write.
 - **Add a game** to the end of the list (SRAM or no-save games; FLASH/EEPROM saves are refused for now)
   and **remove any game**: later games move up to close the gap and their saves move with them in SRAM.
-  **Restore snapshot** undoes any edit. Before writing, the erase blocks that will change are saved as a
+  **Restore snapshot** undoes any edit.
+- **Free gaps**: removing a game leaves its space as a free gap (`ezflash2/gaps.py`): nothing after it moves, and
+  a new game goes into the gap where it fits best. **Compact** moves the games together so the free space ends
+  up at the end. Gaps show as empty space in the usage bar.
+- **Own loader** (Settings > Advanced, on by default): the next write replaces the EZLoader with the project's
+  loader (`loader/`, `ezflash2/own_loader.gba`) as item 0, same size, so no game moves; it hides free gaps.
+  A copy of the EZLoader is kept in `%LOCALAPPDATA%\EZFlash2Writer\ezloader_original` plus the block-0 snapshot. Before writing, the erase blocks that will change are saved as a
   snapshot under `Documents\EZFlash2Writer`; every write is read back and verified.
 
 Setup (once): WinUSB on both `0547:2131` and `0548:1005` with [Zadig](https://zadig.akeo.ie/), then
@@ -62,6 +68,9 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `docs/protocol.md` - the USB protocol as far as it is known.
 - `firmware/` - open AN2131 firmware in C (SDCC: `winget install SDCC.SDCC`, then `python firmware/build.py`).
 - `tools/fw_check.py` - read-only comparison of the open firmware against the original on the same cart.
+- `tools/fw_write_test.py` - erase/program/SRAM test in free space, everything put back and verified.
+- `tools/build_loader.py`, `tools/build_gap_stub.py` - build the GBA loader and the free-gap stub (devkitARM).
+- `tests/test_gaps.py`, `tests/test_own_loader.py` - offline tests on a cart image.
 
 ## Plan
 

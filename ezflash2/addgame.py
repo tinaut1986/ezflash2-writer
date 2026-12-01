@@ -86,7 +86,10 @@ PW_MAGIC = 0xAB3D4562
 
 def password_table(cart):
     """Offset of the EZLoader's per-game password table (8 bytes per game, all 0 = no password).
-    Entries left FF make the EZLoader ask for a password when the game is started."""
+    Entries left FF make the EZLoader ask for a password when the game is started.
+    None when item 0 is the project's own loader, which has no passwords."""
+    if cart.read(0xAC, 4) == b'EZL2':
+        return None
     t = cart.read(PW_PTR_TABLE, 64)
     magic = int.from_bytes(t[0x10:0x14], 'little')
     ptr = int.from_bytes(t[0x14:0x18], 'little')
@@ -131,15 +134,17 @@ def plan(cart, game, items):
     rec = bytes([0x18, len(game.name)]) + game.name.encode('ascii')
     if pos + len(rec) > len(table) or table[pos:pos + len(rec)] != b'\xff' * len(rec):
         raise AddGameError(tr('No hay sitio libre en la tabla de nombres del EZLoader.'))
-    pw = password_table(cart) + (len(items) - 1) * 8   # games are numbered from 0, the loader is not counted
-    if cart.read(pw // 64 * 64, 64)[pw % 64:pw % 64 + 8] not in (b'\xff' * 8, b'\0' * 8):
-        raise AddGameError(tr('La entrada de contraseña del juego nuevo no está libre.'))
+    pw = password_table(cart)
+    if pw is not None:                                 # the own loader has no passwords
+        pw += (len(items) - 1) * 8                     # games are numbered from 0, the loader is not counted
+        if cart.read(pw // 64 * 64, 64)[pw % 64:pw % 64 + 8] not in (b'\xff' * 8, b'\0' * 8):
+            raise AddGameError(tr('La entrada de contraseña del juego nuevo no está libre.'))
     return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec, pw, head_block)
 
 
 def touched_blocks(p):
     """Erase blocks an append may change (for the safety snapshot)."""
-    tb = {0, p.prev.offset // ERASE, (p.prev.offset + 0xBE) // ERASE}  # block 0 holds the name/password tables
+    tb = {0, p.prev.offset // ERASE, (p.prev.offset + 0xBE) // ERASE}  # block 0 holds the name (password) tables
     if p.head_block is not None:
         tb.add(p.head_block)
     tb.update(p.erase_blocks)
@@ -156,16 +161,16 @@ def _program_bits(f, cart, off, new_bytes):
     want[off - a:off - a + len(new_bytes)] = new_bytes
     if not check_bits_only(cur, want):
         raise AddGameError(tr('El cambio en {addr} necesitaría borrar; no se hace.', addr=f'0x{off:07X}'))
-    # only the halfwords that change are programmed; the rest are sent as FFFF (no-op)
-    data = bytearray(b'\xff' * (b - a))
-    for i in range(0, b - a, 2):
-        if want[i:i + 2] != cur[i:i + 2]:
-            data[i:i + 2] = want[i:i + 2]
+    # Every halfword of the packet is sent with the value it must end up with (its current value when it
+    # does not change). Sending FFFF over cells already at 0 asks the flash to raise bits it cannot raise:
+    # it programs the rest, but flags the operation as failed and keeps toggling its status until a reset
+    # (seen on hardware 2026-12-01: the open firmware waited out its deadline; the original hung).
+    data = bytearray(want)
     # One program command per 64-byte packet, and only for packets that change: a small multi-packet
     # program that does not start on a 32 KiB boundary hung the writer firmware twice (2026-12-01).
     f.write_mode()
     for o in range(0, b - a, PACKET):
-        if data[o:o + PACKET] != b'\xff' * PACKET:
+        if want[o:o + PACKET] != cur[o:o + PACKET]:
             f.program(a + o, bytes(data[o:o + PACKET]))
     f.read_mode()
     if cart.read(a, b - a) != bytes(want):
@@ -211,7 +216,8 @@ def append(cart, game, items, progress=None):
         if progress:
             progress(done, total, tr('Verificando'))
     _program_bits(f, cart, p.name_off, p.name_record)
-    _program_bits(f, cart, p.pw_off, b'\0' * 8)        # no password
+    if p.pw_off is not None:
+        _program_bits(f, cart, p.pw_off, b'\0' * 8)    # no password
     _program_bits(f, cart, p.prev.offset + 0xBE, b'\xce')
     h = cart.read(p.start, 256)
     it = parse_header(p.start, h)

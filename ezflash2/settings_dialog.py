@@ -16,6 +16,8 @@ DEFAULTS = {
     'check_updates': False,
     # 'original' until the open firmware has been checked on hardware (tools/fw_check.py, issue #1)
     'firmware': 'original',
+    # replace the EZLoader with the project's own loader (loader/) the next time the cart is written
+    'own_loader': True,
 }
 
 
@@ -138,6 +140,12 @@ class SettingsDialog(QDialog):
         f.addRow(tr('Firmware del grabador'), _left(self.fw_kind))
         f.addRow('', _hint(tr('El propio lee de una vez toda la tarjeta y borra sin que el PC tenga que esperar; '
                               'aún está en pruebas. El cambio se aplica la próxima vez que enchufes el grabador.')))
+        self.own_loader = QCheckBox(tr('Usar el cargador propio en la GBA'))
+        self.own_loader.setChecked(get(self.settings, 'own_loader'))
+        f.addRow(tr('Cargador de la tarjeta'), self.own_loader)
+        f.addRow('', _hint(tr('La próxima vez que se grabe algo en la tarjeta, el EZLoader se sustituye por el cargador '
+                              'de este proyecto, que no muestra los huecos libres. Ningún juego se mueve; antes se '
+                              'guarda una copia del EZLoader y una instantánea para poder volver a ponerlo.')))
         recs = firmware.load_stored()
         where = str(firmware.stored_path()) if firmware.stored_path().is_file() else tr('copia del proyecto (fw/)')
         self.fw_label = QLabel(f'{sum(len(d) for _, d in recs)} bytes · {where}' if recs else tr('No hay firmware'))
@@ -176,4 +184,5 @@ class SettingsDialog(QDialog):
         self.settings.setValue('snap_keep', self.snap_keep.value())
         self.settings.setValue('full_backup_before_edit', self.full_backup.isChecked())
         self.settings.setValue('firmware', self.fw_kind.currentData())
+        self.settings.setValue('own_loader', self.own_loader.isChecked())
         self.accept()

@@ -30,7 +30,7 @@
 #include <stdint.h>
 
 #define FW_MAJOR 1
-#define FW_MINOR 0
+#define FW_MINOR 2
 #ifndef RENUM_MS
 #define RENUM_MS 1500               /* disconnected time at start-up (shorter for the simulator) */
 #endif
@@ -79,7 +79,9 @@ XREG(IN4CS, 0x7FBC);
 XREG(IN4BC, 0x7FBD);
 XREG(IN5CS, 0x7FBE);
 XREG(IN6BC, 0x7FC1);
+XREG(OUT2CS, 0x7FC8);
 XREG(OUT2BC, 0x7FC9);
+XREG(OUT4CS, 0x7FCC);
 XREG(OUT4BC, 0x7FCD);
 XREG(SUDPTRH, 0x7FD4);
 XREG(SUDPTRL, 0x7FD5);
@@ -272,10 +274,95 @@ static void flush_in2(void)
     IN07IRQ = EP2_BIT;
 }
 
-/* ---- hot loops (dual data pointer, same cycle pattern as the original) ------------------ */
+/* ---- hot loops ------------------------------------------------------------------------------
+ * Two versions of each. The "slow" ones use the dual data pointer with the same cycle pattern as
+ * the original firmware (~50 cycles per halfword). The fast ones reach the port registers with
+ * MOVX @R0/@R1, whose high address byte comes from MPAGE (SFR 0x92) = 0x7F, and keep DPTR on the
+ * endpoint buffer (~25 cycles). mpage_works() checks at start-up that MOVX @Ri really reaches the
+ * registers before the fast loops are used. R0/R1 are saved: SDCC assumes asm helpers keep them.
+ */
+static __bit fast_loops;
+
+static uint8_t mpage_read(uint8_t lo) __naked
+{
+    lo;
+    __asm
+        push 0x00
+        mov 0x92, #0x7F         ; MPAGE
+        mov r0, dpl
+        movx a, @r0
+        mov dpl, a
+        pop 0x00
+        ret
+    __endasm;
+}
+
+/* n sequential halfword reads into IN2BUF + fill_off (fast version). */
+static void rom_fill_n_fast(uint8_t n) __naked
+{
+    n;
+    __asm
+        push 0x00
+        push 0x01
+        mov b, dpl              ; count
+        mov dpl, _fill_off      ; DPTR = IN2BUF + fill_off
+        mov dph, #0x7E
+        mov 0x92, #0x7F         ; MPAGE: @R0/@R1 reach 0x7Fxx
+        mov r1, #0x98           ; OUTC
+        mov r0, #0x99           ; PINSA (PINSB = next)
+    00001$:
+        mov a, #0x89            ; /CS + /RD low, buffer towards the 8051
+        movx @r1, a
+        nop                     ; give the cart time to drive the bus
+        nop
+        movx a, @r0             ; AD0-7
+        movx @dptr, a
+        inc dptr
+        inc r0
+        movx a, @r0             ; AD8-15
+        dec r0
+        movx @dptr, a
+        inc dptr
+        mov a, #0x8B            ; /RD high: the cart moves to the next halfword
+        movx @r1, a
+        djnz b, 00001$
+        mov _fill_off, dpl
+        pop 0x01
+        pop 0x00
+        ret
+    __endasm;
+}
+
+/* 32 halfword write cycles from OUT2BUF at the latched address (fast version). */
+static void rom_write32_fast(void) __naked
+{
+    __asm
+        push 0x00
+        mov 0x92, #0x7F         ; MPAGE
+        mov dptr, #0x7DC0       ; OUT2BUF
+        mov b, #32
+    00001$:
+        mov r0, #0x96           ; OUTA
+        movx a, @dptr
+        movx @r0, a
+        inc dptr
+        inc r0                  ; OUTB
+        movx a, @dptr
+        movx @r0, a
+        inc dptr
+        inc r0                  ; OUTC
+        mov a, #0x9A            ; /WR low
+        movx @r0, a
+        inc a                   ; 0x9B: /WR high
+        movx @r0, a
+        djnz b, 00001$
+        pop 0x00
+        ret
+    __endasm;
+}
 
 /* n sequential halfword reads into IN2BUF + fill_off. /CS stays low; each /RD advances the cart. */
-static void rom_fill_n(uint8_t n) __naked
+static void rom_fill_n_slow(uint8_t n) __naked
 {
     n;
     __asm
@@ -310,7 +397,7 @@ static void rom_fill_n(uint8_t n) __naked
 }
 
 /* 32 halfword write cycles from OUT2BUF at the latched address (the cart counts up on /WR). */
-static void rom_write32(void) __naked
+static void rom_write32_slow(void) __naked
 {
     __asm
         mov dptr, #0x7DC0       ; OUT2BUF (DPTR0)
@@ -336,6 +423,34 @@ static void rom_write32(void) __naked
         djnz b, 00001$
         ret
     __endasm;
+}
+
+static void rom_fill_n(uint8_t n)
+{
+    if (fast_loops)
+        rom_fill_n_fast(n);
+    else
+        rom_fill_n_slow(n);
+}
+
+static void rom_write32(void)
+{
+    if (fast_loops)
+        rom_write32_fast();
+    else
+        rom_write32_slow();
+}
+
+/* MOVX @Ri must read the same as MOVX @DPTR for two registers, and the RAM bytes that a missing
+ * MPAGE would read instead (0x00DD/0x00DE) must not give the same answer by chance. */
+static uint8_t mpage_works(void)
+{
+    uint8_t pair = USBPAIR, val = IN07VAL;
+    uint8_t ram_pair = *(volatile __xdata uint8_t *)0x00DD;
+    uint8_t ram_val = *(volatile __xdata uint8_t *)0x00DE;
+    if (ram_pair == pair && ram_val == val)
+        return 0;                   /* cannot tell: stay on the slow loops */
+    return mpage_read(0xDD) == pair && mpage_read(0xDE) == val;
 }
 
 /* ---- reads -------------------------------------------------------------------------------- */
@@ -636,7 +751,7 @@ static void status_reply(void)
     IN4BUF[4] = FW_MAJOR;
     IN4BUF[5] = FW_MINOR;
     IN4BUF[6] = flash_timeouts;
-    IN4BUF[7] = (erase_active ? 1 : 0) | (prog_pending ? 2 : 0) | (stream_left ? 4 : 0);
+    IN4BUF[7] = (erase_active ? 1 : 0) | (prog_pending ? 2 : 0) | (stream_left ? 4 : 0) | (fast_loops ? 8 : 0);
     IN4BUF[8] = (uint8_t)sessions;
     IN4BUF[9] = erase_status;
     IN4BUF[10] = erase_done;
@@ -962,6 +1077,7 @@ void main(void)
     OUTC = C_BOOT;
     TMOD = (TMOD & 0xF0) | 0x01;    /* timer 0: 16-bit, free running */
     TR0 = 1;
+    fast_loops = mpage_works();
     renumerate();
     CKCON &= 0xF8;                  /* MOVX without stretch cycles */
 
@@ -981,12 +1097,19 @@ void main(void)
             suspend();
         } else if (IN07IRQ & EP2_BIT) {
             ep2_in_done();
-        } else if (OUT07IRQ & EP2_BIT) {
+        /* OUT endpoints: poll the busy bit (0 = a buffer with data is ours), not the IRQ bit. With
+         * paired buffers a second packet can arrive while the first is handled, and its IRQ is then
+         * lost; the packet would wait until the next one came (seen on hardware: the last packet of a
+         * transfer was left behind). The original firmware never arms them at start-up either: the
+         * core leaves OUT endpoints armed after reset. */
+        } else if (!(OUT2CS & 0x02)) {
             /* data before the next command: a command must not overtake data still queued */
             ep2_out_data();
-        } else if (OUT07IRQ & EP4_BIT) {
-            if (!erase_active || OUT4BUF[0] == 0x30)
-                command();          /* during an erase only the status command runs */
+        } else if (!(OUT4CS & 0x02)) {
+            /* During an erase only the status command runs. Any other command also waits until the
+             * last write buffer has been programmed, so the host needs no fixed pause after data. */
+            if (OUT4BUF[0] == 0x30 || (!erase_active && program_ready()))
+                command();
         }
         if (stream_left)
             stream_step();

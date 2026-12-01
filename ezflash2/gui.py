@@ -29,7 +29,8 @@ from .backup import BackupError, backup, export_items
 from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
-from .cart import EZCart, MIB
+from .cart import EZCart, MIB, items_from_image
+from . import gaps, own_loader
 from .flash import ERASE
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
@@ -80,6 +81,7 @@ SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#90
 LOADER_COLOR = '#6b7078'    # the EZLoader: neutral, it is not a game
 OTHER_COLOR = '#8b9099'     # games past the 8th slot fold into one neutral (never a cycled hue)
 TRACK_COLOR = '#30343b'     # free space
+TRACK_TEXT = '#8b919a'      # text of free gap rows in the table
 
 
 def item_color(index):
@@ -109,8 +111,9 @@ class UsageBar(QWidget):
         self.setMouseTracking(True)
 
     def set_parts(self, parts):
+        """parts in cart order; a part with colour None is a free gap (drawn as empty track)."""
         self.parts = parts
-        used = sum(s for _, s, _ in parts)
+        used = sum(s for _, s, c in parts if c)
         free = self.total - used
         self.setAccessibleName(tr('Ocupación: {parts}, libre {free}',
                                   parts=', '.join(f'{n} {human(s)}' for n, s, _ in parts), free=human(free)))
@@ -144,16 +147,19 @@ class UsageBar(QWidget):
         p.fillRect(QRectF(0, y, self.width(), self.HEIGHT), QColor(TRACK_COLOR))
         surface = self.palette().color(QPalette.Base)
         for x, pw, _, _, color in self._rects():
+            if color is None:
+                continue                # free gap: the track shows through
             p.fillRect(QRectF(x, y, pw, self.HEIGHT), QColor(color))
             p.fillRect(QRectF(x + pw - self.GAP / 2, y, self.GAP, self.HEIGHT), surface)   # 2px surface gap
         p.end()
 
     def mouseMoveEvent(self, e):
         x = e.position().x()
-        for rx, pw, name, size, _ in self._rects():
+        for rx, pw, name, size, color in self._rects():
             if rx <= x < rx + pw:
+                label = tr('Hueco libre') if color is None else name
                 QToolTip.showText(e.globalPosition().toPoint(),
-                                  f'{name}\n{human(size)} · {size * 100 / self.total:.1f} %', self)
+                                  f'{label}\n{human(size)} · {size * 100 / self.total:.1f} %', self)
                 return
         used = sum(s for _, s, _ in self.parts)
         QToolTip.showText(e.globalPosition().toPoint(),
@@ -255,6 +261,8 @@ class Worker(QObject):
         finally:
             c.close()
 
+    install_own_loader = False      # set by the window from the settings before each job
+
     def _open_for_write(self):
         c = EZCart()
         c.present = c.open()
@@ -268,6 +276,27 @@ class Worker(QObject):
             raise
         return c
 
+    def _install_own_loader(self, c, snap_dir):
+        """Put the project's loader in place of the EZLoader (item 0) before an edit, if the setting asks for
+        it. No game moves. Called after the optional full backup; never by a restore."""
+        if not self.install_own_loader:
+            return
+        items = c.items()
+        if not items or own_loader.is_own(items[0]):
+            return
+        p = own_loader.plan_install(c.read, items)
+        orig = c.read(0, items[0].size)
+        if orig != c.read(0, items[0].size):
+            raise BackupError(tr('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.'))
+        kept = own_loader.save_original(orig)
+        snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de instalar el cargador propio'))
+        self.log.emit(tr('Instalando el cargador propio en lugar del EZLoader (copia del EZLoader en {path}; '
+                         'instantánea en {snap})…', path=kept, snap=snap))
+        gaps.apply(c, p, progress=self._prog)
+        if not own_loader.is_own(c.items()[0]):
+            raise FlashError(tr('El cargador propio no se ha verificado en la tarjeta.'))
+        self.log.emit(tr('Cargador propio instalado y verificado.'))
+
     def _full_backup(self, c, snap_dir):
         self.log.emit(tr('Copia completa antes del cambio (ajuste activado)…'))
         out = backup(snap_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
@@ -279,7 +308,20 @@ class Worker(QObject):
         try:
             if full:
                 self._full_backup(c, snap_dir)
+            self._install_own_loader(c, snap_dir)
             items = c.items()
+            pw = addgame.password_table(c)
+            gp = gaps.plan_add(c.read, items, game, pw)
+            if gp is not None:
+                # into the free gap where it fits best: only the blocks it covers and the loader's tables
+                blocks = gp.blocks()
+                snap = edit.snapshot(c, blocks, snap_dir, tr('antes de añadir {name}', name=game.name),
+                                     with_sram=gp.sram_clear is not None)
+                self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
+                gaps.apply(c, gp, progress=self._prog)
+                if not any(it.offset == gp.offset and it.title == game.title for it in c.items()):
+                    raise FlashError(tr('El enlace en la lista no se ha verificado.'))
+                return {'name': game.name, 'offset': gp.offset, 'snapshot': snap}
             p = addgame.plan(c, game, items)
             snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, tr('antes de añadir {name}', name=game.name))
             self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(addgame.touched_blocks(p)), path=snap))
@@ -289,14 +331,36 @@ class Worker(QObject):
             c.close()
 
     def job_remove(self, arg):
+        """The game becomes a free gap: nothing after it moves (Compactar closes gaps later)."""
         index, title, snap_dir, full = arg
         c = self._open_for_write()
         try:
             if full:
                 self._full_backup(c, snap_dir)
+            self._install_own_loader(c, snap_dir)
             items = c.items()
             if not 1 <= index < len(items) or items[index].title != title:
                 raise BackupError(tr('La lista de la tarjeta ha cambiado; vuelve a leerla.'))
+            p = gaps.plan_remove(c.read, items, index, addgame.password_table(c))
+            blocks = p.blocks()
+            snap = edit.snapshot(c, blocks, snap_dir, tr('antes de quitar {name}', name=title))
+            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
+            gaps.apply(c, p, progress=self._prog)
+            return {'title': title, 'snapshot': snap, 'blocks': len(blocks), 'sram': False}
+        finally:
+            c.close()
+
+    def job_compact(self, arg):
+        """Close every free gap by moving the games after it (and their saves) towards the start."""
+        snap_dir, full = arg
+        c = self._open_for_write()
+        try:
+            if full:
+                self._full_backup(c, snap_dir)
+            self._install_own_loader(c, snap_dir)
+            items = c.items()
+            if not any(it.is_gap for it in items[1:]):
+                raise BackupError(tr('No hay huecos que compactar.'))
             old_end = items[-1].offset + items[-1].size
             region_end = (old_end + ERASE - 1) // ERASE * ERASE
             # read everything that may move, twice, in 1 MiB pieces
@@ -316,16 +380,22 @@ class Worker(QObject):
             sram = c.read_sram()
             if sram != c.read_sram():
                 raise BackupError(tr('La SRAM no se ha leído igual dos veces; no se ha escrito nada.'))
-            res = remove.compose(image, items, index, addgame.password_table(c), sram)
+            # remove every gap with the moving remove, the last one first, all in memory
+            pw = addgame.password_table(c)
+            new, new_sram, cur = image, sram, items
+            for k in [k for k, it in enumerate(items) if k >= 1 and it.is_gap][::-1]:
+                r = remove.compose(new, cur, k, pw, new_sram)
+                new = r.image
+                new_sram = r.sram if r.sram is not None else new_sram
+                cur = items_from_image(new + b'\xff' * 256)
+            res = remove.RemoveResult(new, region_end, new_sram if new_sram != sram else None, None)
             blocks = remove.changed_blocks(image, res.image)
-            snap = edit.snapshot_from_image(image, blocks, snap_dir, tr('antes de quitar {name}', name=title),
+            snap = edit.snapshot_from_image(image, blocks, snap_dir, tr('antes de compactar'),
                                             sram if res.sram is not None else None)
-            if res.sram is not None:
-                self.log.emit(tr('Instantánea de {n} bloque(s) y la SRAM en {path}', n=len(blocks), path=snap))
-            else:
-                self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
+            self.log.emit(tr('Instantánea de {n} bloque(s) y la SRAM en {path}', n=len(blocks), path=snap))
             remove.apply(c, image, res, progress=self._prog)
-            return {'title': title, 'snapshot': snap, 'blocks': len(blocks), 'sram': res.sram is not None}
+            return {'snapshot': snap, 'blocks': len(blocks), 'sram': res.sram is not None,
+                    'freed': sum(it.size for it in items[1:] if it.is_gap)}
         finally:
             c.close()
 
@@ -422,10 +492,13 @@ class MainWindow(QMainWindow):
         edit_row = QHBoxLayout()
         self.add_btn = QPushButton(tr('Añadir juego…'), clicked=self.add_game)
         self.remove_btn = QPushButton(tr('Quitar seleccionado…'), objectName='danger', clicked=self.remove_selected)
+        self.compact_btn = QPushButton(tr('Compactar…'), clicked=self.compact)
+        self.compact_btn.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
         self.restore_btn = QPushButton(tr('Restaurar instantánea…'), clicked=self.restore)
         self.snap_label = QLabel('', objectName='muted')
         edit_row.addWidget(self.add_btn)
         edit_row.addWidget(self.remove_btn)
+        edit_row.addWidget(self.compact_btn)
         edit_row.addWidget(self.restore_btn)
         edit_row.addStretch(1)
         edit_row.addWidget(self.snap_label)
@@ -494,7 +567,8 @@ class MainWindow(QMainWindow):
         listed = ready and len(self.items) >= 1
         self.add_btn.setEnabled(listed)
         sel = self.selected_row()
-        self.remove_btn.setEnabled(ready and sel is not None and sel >= 1)
+        self.remove_btn.setEnabled(ready and sel is not None and sel >= 1 and not self.items[sel].is_gap)
+        self.compact_btn.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
         self.restore_btn.setEnabled(ready)
         n = len(edit.list_snapshots(self.snap_dir()))
         self.snap_label.setText(tr('Instantáneas: {n} de {keep} como máximo · {path}', n=n, keep=self.snap_keep(),
@@ -538,6 +612,7 @@ class MainWindow(QMainWindow):
             return
         self.busy = True
         self.job = job
+        self.worker.install_own_loader = settings_dialog.get(self.settings, 'own_loader')
         self.set_progress_visible(progress)
         self.bar.setValue(0)
         self.bar.setFormat('')
@@ -590,11 +665,15 @@ class MainWindow(QMainWindow):
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
             else:
-                used = sum(it.size for it in self.items)
+                used = sum(it.size for k, it in enumerate(self.items) if k == 0 or not it.is_gap)
+                in_gaps = sum(it.size for k, it in enumerate(self.items) if k > 0 and it.is_gap)
                 self.cart_title.setText('EZ-Flash II · 256 Mbit')
-                self.cart_detail.setText(tr('{n} elementos · {used} usados de {total} · {free} libres',
-                                            n=len(self.items), used=human(used), total=human(CART_BYTES),
-                                            free=human(CART_BYTES - used)))
+                detail = tr('{n} elementos · {used} usados de {total} · {free} libres',
+                            n=len(self.items), used=human(used), total=human(CART_BYTES),
+                            free=human(CART_BYTES - used))
+                if in_gaps:
+                    detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
+                self.cart_detail.setText(detail)
             self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
         elif job == 'contacts':
             msg = contacts.describe(result)
@@ -608,7 +687,7 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Exportado {path}', path=p))
             if result:
                 self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
-        if job in ('add', 'remove'):          # only after a successful edit; failures keep everything
+        if job in ('add', 'remove', 'compact'):   # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
@@ -622,11 +701,19 @@ class MainWindow(QMainWindow):
             self.scan()
             return
         elif job == 'remove':
-            extra = (' ' + tr('Las partidas de los juegos siguientes se han desplazado.')) if result['sram'] else ''
             self.append_log(tr('«{name}» quitado ({n} bloques regrabados).', name=result['title'],
-                               n=result['blocks']) + extra)
+                               n=result['blocks']))
             QMessageBox.information(self, tr('Juego quitado'),
                                     tr('«{name}» ya no está en la lista. Todo verificado.', name=result['title'])
+                                    + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
+            self.scan()
+            return
+        elif job == 'compact':
+            extra = (' ' + tr('Las partidas de los juegos siguientes se han desplazado.')) if result['sram'] else ''
+            self.append_log(tr('Tarjeta compactada: {size} libres más al final ({n} bloques regrabados).',
+                               size=human(result['freed']), n=result['blocks']) + extra)
+            QMessageBox.information(self, tr('Tarjeta compactada'),
+                                    tr('Los huecos libres están ahora al final de la tarjeta. Todo verificado.')
                                     + extra + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
@@ -658,21 +745,28 @@ class MainWindow(QMainWindow):
     def fill_table(self):
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
+            gap = r > 0 and it.is_gap
             menu = tr('(cargador)') if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else '')
-            cells = [menu, it.title or tr('(sin título)'), it.code, human(it.size), f'0x{it.offset:07X}',
-                     tr('OK') if it.header_ok else tr('Dañada')]
+            if gap:
+                cells = [tr('(hueco libre)'), '', '', human(it.size), f'0x{it.offset:07X}', tr('Libre')]
+            else:
+                cells = [menu, it.title or tr('(sin título)'), it.code, human(it.size), f'0x{it.offset:07X}',
+                         tr('OK') if it.header_ok else tr('Dañada')]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
-                if c == 5 and not it.header_ok:
+                if c == 5 and not it.header_ok and not gap:
                     cell.setForeground(QColor('#d9534f'))
+                if gap:
+                    cell.setForeground(QColor(TRACK_TEXT))
                 self.table.setItem(r, c, cell)
-            self.table.item(r, 0).setIcon(self.swatch(item_color(r)))
+            if not gap:
+                self.table.item(r, 0).setIcon(self.swatch(item_color(r)))
         parts = []
         for r, it in enumerate(self.items):
             name = tr('(cargador)') + ' EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
-            parts.append((name, it.size, item_color(r)))
+            parts.append((name, it.size, None if r > 0 and it.is_gap else item_color(r)))
         self.usage.set_parts(parts)
 
     @staticmethod
@@ -708,7 +802,7 @@ class MainWindow(QMainWindow):
 
     def export(self):
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
-        items = [self.items[r] for r in rows]
+        items = [self.items[r] for r in rows if r == 0 or not self.items[r].is_gap]
         d = QFileDialog.getExistingDirectory(self, tr('Carpeta para los juegos exportados'), self.last_dir())
         if d and items:
             self.settings.setValue('last_dir', d)
@@ -751,12 +845,23 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         game = addgame.prepare(rom, name)
-        used = sum(it.size for it in self.items)
-        if used + len(game.image) > CART_BYTES:
-            QMessageBox.warning(self, tr('No cabe'), tr('Necesita {need} y quedan {free}.', need=human(len(game.image)),
-                                                        free=human(CART_BYTES - used)))
+        size, units = len(game.image), game.image[0xBA]
+        holes = [it for it in self.items[1:] if it.is_gap]
+        fits = [it for it in holes if it.size >= size and it.save_units >= units]
+        end_free = CART_BYTES - (self.items[-1].offset + self.items[-1].size) if self.items else 0
+        if fits:
+            gap = min(fits, key=lambda it: it.size)
+            where = tr('Se colocará en un hueco libre de {size} (en {offset}):', size=human(gap.size),
+                       offset=f'0x{gap.offset:07X}')
+        elif end_free >= size:
+            where = tr('Se añadirá al final de la lista:')
+        else:
+            text = tr('Necesita {need} y quedan {free}.', need=human(size), free=human(end_free))
+            if end_free + sum(it.size for it in holes) >= size:
+                text += '\n\n' + tr('Hay sitio sumando los huecos libres: usa «Compactar» para juntarlos al final.')
+            QMessageBox.warning(self, tr('No cabe'), text)
             return
-        msg = (tr('Se añadirá al final de la lista:') + '\n\n'
+        msg = (where + '\n\n'
                + f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · '
                + tr('partida: {save}', save=tr(game.save)) + '\n\n'
                + tr('Antes se guarda una instantánea de los bloques que se tocan en') + f'\n{self.snap_dir()}\n\n'
@@ -775,22 +880,41 @@ class MainWindow(QMainWindow):
         if r is None or r == 0:
             return
         it = self.items[r]
+        if it.is_gap:
+            return
         name = self.names[r - 1] if r - 1 < len(self.names) else it.title
-        moved = self.items[r + 1:]
-        moved_mb = sum(x.size for x in moved)
-        if moved:
-            detail = tr('Los {n} juego(s) que van detrás ({size}) se moverán hacia delante para tapar el hueco, y sus '
-                        'partidas se desplazarán en la SRAM. Puede tardar varios minutos.', n=len(moved),
-                        size=human(moved_mb))
+        if any(not x.is_gap for x in self.items[r + 1:]):
+            detail = tr('Su espacio ({size}) quedará como hueco libre: los juegos de detrás y sus partidas no se '
+                        'mueven. El hueco se usará al añadir un juego que quepa, o «Compactar» lo pasa al final.',
+                        size=human(it.size))
         else:
             detail = tr('Es el último de la lista: solo se actualiza la lista.')
         msg = (tr('Se quitará de la tarjeta:') + f'\n\n  {name}  ({it.title} {it.code}, {human(it.size)})\n\n{detail}\n\n'
-               + tr('Antes se guarda una instantánea de todo lo que cambia (y de la SRAM) en') + f'\n{self.snap_dir()}\n'
+               + tr('Antes se guarda una instantánea de los bloques que cambian en') + f'\n{self.snap_dir()}\n'
                + tr('y cada bloque se verifica. No desenchufes nada mientras tanto. ¿Quitar?'))
         if QMessageBox.question(self, tr('Quitar juego'), msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(tr('Quitando «{name}»…', name=name))
             self.start('remove', (r, it.title, self.snap_dir(), self.full_backup()), progress=True)
+
+    def compact(self):
+        holes = [it for it in self.items[1:] if it.is_gap]
+        if not holes:
+            return
+        first = min(it.offset for it in holes)
+        end = self.items[-1].offset + self.items[-1].size
+        moved = sum(it.size for it in self.items[1:] if not it.is_gap and it.offset > first)
+        msg = (tr('Se juntarán los juegos para que los {n} hueco(s) libres ({size}) queden al final de la tarjeta.',
+                  n=len(holes), size=human(sum(it.size for it in holes))) + '\n\n'
+               + tr('Hay que mover {moved} de juegos y sus partidas. Se lee todo lo que va hasta {end} dos veces y '
+                    'se regraban los bloques que cambian; puede tardar varios minutos.', moved=human(moved),
+                    end=human(end)) + '\n\n'
+               + tr('Antes se guarda una instantánea de todo lo que cambia (y de la SRAM) en') + f'\n{self.snap_dir()}\n'
+               + tr('y cada bloque se verifica. No desenchufes nada mientras tanto. ¿Compactar?'))
+        if QMessageBox.question(self, tr('Compactar la tarjeta'), msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(tr('Compactando la tarjeta…'))
+            self.start('compact', (self.snap_dir(), self.full_backup()), progress=True)
 
     def restore(self):
         d = QFileDialog.getExistingDirectory(self, tr('Instantánea a restaurar'), self.snap_dir())

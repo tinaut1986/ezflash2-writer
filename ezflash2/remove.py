@@ -62,11 +62,12 @@ def compose(image, items, i, pw_off, sram=None):
     new_table = b''.join(r for k, r in enumerate(recs) if k != g)
     img[NAME_TABLE:NAME_TABLE_END] = new_table.ljust(NAME_TABLE_END - NAME_TABLE, b'\xff')
 
-    # passwords: 8 bytes per game
+    # passwords: 8 bytes per game (the own loader has none: pw_off is None)
     n = len(items) - 1
-    entries = [bytes(img[pw_off + k * 8:pw_off + k * 8 + 8]) for k in range(n)]
-    new_entries = b''.join(e for k, e in enumerate(entries) if k != g) + b'\xff' * 8
-    img[pw_off:pw_off + n * 8] = new_entries
+    if pw_off is not None:
+        entries = [bytes(img[pw_off + k * 8:pw_off + k * 8 + 8]) for k in range(n)]
+        new_entries = b''.join(e for k, e in enumerate(entries) if k != g) + b'\xff' * 8
+        img[pw_off:pw_off + n * 8] = new_entries
 
     # saves
     new_sram = None

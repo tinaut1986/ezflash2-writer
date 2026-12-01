@@ -69,14 +69,15 @@ class Flasher:
         """Program data (multiple of 64 bytes) at byte offset off (64-byte aligned), firmware mode 0x66."""
         if off % PACKET or len(data) % PACKET or not data:
             raise ValueError('program() needs 64-byte aligned offset and length')
-        if len(data) > PACKET and off % CHUNK:
+        if len(data) > PACKET and off % CHUNK and not self.w.open_fw:
             # multi-packet programs that did not start on a 32 KiB boundary hung the firmware
             raise ValueError('multi-packet program() must start on a 32 KiB boundary')
         hw = off // 2
         self.c._run(BLOCKS['cb4_amd_reset'])
         self.w.cmd([0x02, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, 0x66])
         self.w.dev.write(EP_DATA_OUT, data, timeout=30000)
-        time.sleep(0.02)
+        if not self.w.open_fw:      # the open firmware finishes the last buffer before the next command
+            time.sleep(0.02)
 
 
 def rewrite_block(cart, block, new, expect_old=None):

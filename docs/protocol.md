@@ -148,10 +148,18 @@ its name record in the `FF` area at `0xFA00+` and zero its password entry (also 
 Same VID:PID, endpoints and commands as above; product string `EZ-Writer open firmware` (bcdDevice = version),
 which is how the app tells the two apart. Cart bus sequences are the original's, value for value.
 
+Checked on hardware (2026-12-01, version 1.1, `tools/fw_write_test.py` and a full app backup): a 32 MB
+backup identical to the original firmware's dump; erase of 2 blocks with one `0x32` (1.0 s); program 111 KiB/s
+including a multi-packet program that does not start on a 32 KiB boundary (hung the original); SRAM write;
+full cart and SRAM identical to the backup afterwards. Reads run at ~195 KiB/s (32 MiB in 168 s), about the
+same as the original: the 8051 read loop is the limit.
+
 Behaviour changes:
 
 - USB is polled in the main loop (no interrupts); EP2 IN, then EP2 OUT, then EP4 OUT, so a command never
   overtakes queued data. Long jobs run one step per pass, so control requests are always answered.
+- OUT endpoints are polled through their busy bit, not the IRQ bit: with paired buffers a packet that arrives
+  while the previous one is handled loses its IRQ (version 1.0 left the last packet of a transfer behind).
 - `0x01` (and `0x31`) send the address again at each 128 KiB boundary: one read can cross windows.
 - Mode `0x66` polls the flash at the address it just programmed (the original polled the next one) and gives
   up after ~2 s (counted, see `0x30`) instead of hanging. Only sub-mode `0x66` of `0x02` is implemented.

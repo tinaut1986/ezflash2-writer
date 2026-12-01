@@ -107,7 +107,9 @@ class Writer:
 
     def cmd(self, pkt, settle=0.005):
         self.dev.write(EP_CMD, bytes(pkt), timeout=1000)
-        if settle:
+        # EZClient waited 5 ms after each command; the open firmware keeps commands and data in order
+        # and waits for the flash itself, so no pause is needed
+        if settle and not self.open_fw:
             time.sleep(settle)
 
     # --- bus primitives (byte offsets from 0x08000000) ------------------------

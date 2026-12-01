@@ -10,8 +10,9 @@ from .i18n import tr
 
 # --- snapshots -----------------------------------------------------------------------------------
 
-def snapshot(cart, blocks, out_dir, label):
-    """Save the given 128 KiB erase blocks (read twice and compared) so an edit can be undone."""
+def snapshot(cart, blocks, out_dir, label, with_sram=False):
+    """Save the given 128 KiB erase blocks (read twice and compared) so an edit can be undone; optionally
+    the SRAM too (also read twice)."""
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
     out = pathlib.Path(out_dir) / f'ezflash2-instantanea-{stamp}'
     out.mkdir(parents=True, exist_ok=False)
@@ -23,6 +24,12 @@ def snapshot(cart, blocks, out_dir, label):
         name = f'block_{b:04X}.bin'
         (out / name).write_bytes(a)
         manifest['blocks'].append({'block': b, 'offset': b * ERASE, 'file': name})
+    if with_sram:
+        s = cart.read_sram()
+        if s != cart.read_sram():
+            raise AddGameError(tr('La SRAM no se ha leído igual dos veces; no se ha escrito nada.'))
+        (out / 'sram.bin').write_bytes(s)
+        manifest['sram'] = 'sram.bin'
     (out / 'instantanea.json').write_text(json.dumps(manifest, indent=2))
     return out
 

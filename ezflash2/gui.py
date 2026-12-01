@@ -23,7 +23,8 @@ from . import addgame, edit
 from .addgame import AddGameError
 from .backup import BackupError, backup, export_items
 from .flash import FlashError
-from . import remove
+from . import remove, settings_dialog
+from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB
 from .flash import ERASE
 
@@ -256,10 +257,17 @@ class Worker(QObject):
             raise
         return c
 
+    def _full_backup(self, c, snap_dir):
+        self.log.emit('Copia completa antes del cambio (ajuste activado)…')
+        out = backup(snap_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+        self.log.emit(f'Copia completa guardada en {out}')
+
     def job_add(self, arg):
-        game, snap_dir = arg
+        game, snap_dir, full = arg
         c = self._open_for_write()
         try:
+            if full:
+                self._full_backup(c, snap_dir)
             items = c.items()
             p = addgame.plan(c, game, items)
             snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, f'antes de añadir {game.name}')
@@ -270,9 +278,11 @@ class Worker(QObject):
             c.close()
 
     def job_remove(self, arg):
-        index, title, snap_dir = arg
+        index, title, snap_dir, full = arg
         c = self._open_for_write()
         try:
+            if full:
+                self._full_backup(c, snap_dir)
             items = c.items()
             if not 1 <= index < len(items) or items[index].title != title:
                 raise BackupError('La lista de la tarjeta ha cambiado; vuelve a leerla.')
@@ -367,12 +377,14 @@ class MainWindow(QMainWindow):
         txt.addWidget(self.dev_title)
         txt.addWidget(self.dev_detail)
         self.fw_btn = QPushButton('Elegir firmware…', clicked=self.choose_firmware)
+        self.settings_btn = QPushButton('Ajustes…', clicked=self.open_settings)
         self.zadig_btn = QPushButton('Abrir web de Zadig', clicked=lambda: QDesktopServices.openUrl(
             QUrl('https://zadig.akeo.ie/')))
         row.addWidget(self.dot)
         row.addLayout(txt, 1)
         row.addWidget(self.fw_btn)
         row.addWidget(self.zadig_btn)
+        row.addWidget(self.settings_btn)
         dl.addLayout(row)
         outer.addWidget(dev)
 
@@ -441,10 +453,7 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
 
         self.setCentralWidget(root)
-        settings_menu = self.menuBar().addMenu('Ajustes')
-        settings_menu.addAction(QAction('Instantáneas a conservar…', self, triggered=self.ask_snap_keep))
-        settings_menu.addAction(QAction('Abrir carpeta de instantáneas', self, triggered=lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(self.snap_dir()))))
+        self.menuBar().addAction(QAction('Ajustes…', self, triggered=self.open_settings))
         about = QAction('Acerca de', self, triggered=self.about)
         self.menuBar().addAction(about)
         self.update_buttons()
@@ -648,17 +657,18 @@ class MainWindow(QMainWindow):
             self.start('export', (items, d), progress=True)
 
     def snap_keep(self):
-        return int(self.settings.value('snap_keep', 10))
+        return settings_dialog.get(self.settings, 'snap_keep')
 
-    def ask_snap_keep(self):
-        n, ok = QInputDialog.getInt(self, 'Instantáneas', 'Cuántas instantáneas conservar (las más antiguas se '
-                                    'borran tras cada cambio que sale bien):', self.snap_keep(), 1, 1000)
-        if ok:
-            self.settings.setValue('snap_keep', n)
+    def open_settings(self):
+        if SettingsDialog(self, self.settings).exec():
+            self.append_log('Ajustes guardados.')
             self.update_buttons()
 
     def snap_dir(self):
-        return self.settings.value('snap_dir', str(pathlib.Path.home() / 'Documents' / 'EZFlash2Writer'))
+        return settings_dialog.get(self.settings, 'snap_dir')
+
+    def full_backup(self):
+        return settings_dialog.get(self.settings, 'full_backup_before_edit')
 
     def add_game(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Juego de GBA para añadir', self.last_dir(),
@@ -690,7 +700,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, 'Añadir juego', msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(f'Añadiendo «{game.name}» ({human(len(game.image))})…')
-            self.start('add', (game, self.snap_dir()), progress=True)
+            self.start('add', (game, self.snap_dir(), self.full_backup()), progress=True)
 
     def selected_row(self):
         rows = [i.row() for i in self.table.selectionModel().selectedRows()]
@@ -715,7 +725,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, 'Quitar juego', msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(f'Quitando «{name}»…')
-            self.start('remove', (r, it.title, self.snap_dir()), progress=True)
+            self.start('remove', (r, it.title, self.snap_dir(), self.full_backup()), progress=True)
 
     def restore(self):
         d = QFileDialog.getExistingDirectory(self, 'Instantánea a restaurar', self.snap_dir())

@@ -202,5 +202,6 @@
   "Original de EZClient": "Original from EZClient",
   "Firmware original": "Original firmware",
   "El propio lee de una vez toda la tarjeta y borra sin que el PC tenga que esperar; aún está en pruebas. El cambio se aplica la próxima vez que enchufes el grabador.": "The open one reads the whole card in one go and erases without the PC having to wait; it is still being tested. The change applies the next time you plug the writer in.",
-  "El original no viene con la app: se saca de tu copia del paquete de EZClient y se carga en el grabador cada vez que se enchufa.": "The original does not ship with the app: it is taken from your copy of the EZClient package and loaded into the writer every time it is plugged in."
+  "El original no viene con la app: se saca de tu copia del paquete de EZClient y se carga en el grabador cada vez que se enchufa.": "The original does not ship with the app: it is taken from your copy of the EZClient package and loaded into the writer every time it is plugged in.",
+  "Cancelando…": "Cancelling…"
 }

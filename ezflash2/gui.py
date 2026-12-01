@@ -4,7 +4,9 @@ All USB work runs in one worker thread; the UI polls the writer state while idle
 """
 import pathlib
 import sys
+import time
 import traceback
+from collections import deque
 
 import usb.core
 import usb.util
@@ -60,7 +62,8 @@ QPushButton#primary:disabled { background: #25282d; border-color: #33373d; color
 QPushButton#danger { color: #ff8a80; border-color: #6b3434; }
 QPushButton#danger:hover { background: #3d2a2a; border-color: #8a4343; }
 QPushButton#danger:disabled { color: #6b7078; border-color: #33373d; }
-QProgressBar { border: none; border-radius: 4px; background: palette(mid); height: 8px; text-align: center; }
+QProgressBar { border: none; border-radius: 4px; background: palette(mid); min-height: 22px; text-align: center;
+               color: white; font-weight: 600; }
 QProgressBar::chunk { background: #2f81f7; border-radius: 4px; }
 QTableWidget { border: none; gridline-color: transparent; }
 QHeaderView::section { border: none; padding: 6px; font-weight: 600; background: palette(base); }
@@ -170,6 +173,7 @@ class Worker(QObject):
         self._cancel = False
 
     def cancel(self):
+        # Called from the GUI thread on purpose: a queued call would wait behind the running job.
         self._cancel = True
 
     @Slot(str, object)
@@ -342,6 +346,8 @@ class MainWindow(QMainWindow):
         self.resize(900, 620)
         self.settings = QSettings('EZFlash2Writer', 'app')
         self.busy = False
+        self.job = None
+        self._queued = None
         self.state = None
         self.items = []
         self.names = []
@@ -451,11 +457,11 @@ class MainWindow(QMainWindow):
 
         # progress row
         pr = QHBoxLayout()
-        self.phase = QLabel('', objectName='muted')
-        self.phase.setMinimumWidth(420)
-        self.bar = QProgressBar(maximum=1000, textVisible=False)
-        self.cancel_btn = QPushButton(tr('Cancelar'), clicked=self.worker.cancel)
-        pr.addWidget(self.phase)
+        self.bar = QProgressBar(maximum=1000, textVisible=True)
+        self.bar.setFormat('')
+        # a lambda runs in this (GUI) thread; connecting the worker's method directly would queue the
+        # call on the worker thread, which is busy with the job and only sees it once the job is over
+        self.cancel_btn = QPushButton(tr('Cancelar'), clicked=lambda: self.cancel_job())
         pr.addWidget(self.bar, 1)
         pr.addWidget(self.cancel_btn)
         outer.addLayout(pr)
@@ -468,14 +474,19 @@ class MainWindow(QMainWindow):
         self.update_buttons()
 
     def set_progress_visible(self, on):
-        for w in (self.phase, self.bar, self.cancel_btn):
+        for w in (self.bar, self.cancel_btn):
             w.setVisible(on)
+
+    def cancel_job(self):
+        self.worker.cancel()
+        self.cancel_btn.setEnabled(False)
+        self.bar.setFormat(tr('Cancelando…'))
 
     def append_log(self, text):
         self.log.appendPlainText(text.rstrip())
 
     def update_buttons(self):
-        ready = self.state == 'warm' and not self.busy
+        ready = self.state == 'warm' and self.idle()   # the 1.5 s state poll must not blink the buttons
         self.scan_btn.setEnabled(ready)
         self.contacts_btn.setEnabled(ready)
         self.backup_btn.setEnabled(ready)
@@ -510,25 +521,57 @@ class MainWindow(QMainWindow):
             self.scan()
 
     # --- jobs ----------------------------------------------------------------------------------
+    def idle(self):
+        """No job the user can see: nothing running, or only the background state poll."""
+        return not self.busy or self.job == 'state'
+
+    def _run_queued(self):
+        if self._queued and not self.busy:
+            job, arg, progress = self._queued
+            self._queued = None
+            self.start(job, arg, progress)
+
     def start(self, job, arg=None, progress=False):
+        if self.busy and self.job == 'state' and job != 'state':
+            # a click during the background poll: run it as soon as the poll is done
+            self._queued = (job, arg, progress)
+            return
         self.busy = True
+        self.job = job
         self.set_progress_visible(progress)
         self.bar.setValue(0)
+        self.bar.setFormat('')
+        self.cancel_btn.setEnabled(True)
+        self._rate = deque()            # (time, bytes done) over the last few seconds
         self.update_buttons()
         self.request.emit(job, arg)
 
     def poll_state(self):
-        if not self.busy:
+        if not self.busy and not self._queued:
             self.start('state')
 
     def on_progress(self, done, total, phase):
         total = max(total, 1)
         self.bar.setMaximum(1000)
         self.bar.setValue(int(done * 1000 / total))
-        self.phase.setText(f'{phase} · {human_amount(done, total)} · {done * 100 // total} %')
+        if not self.cancel_btn.isEnabled():
+            return                      # keep showing «Cancelando…»
+        text = f'{phase} · {human_amount(done, total)} · {done * 100 // total} %'
+        # speed over the last 3 s, only for byte transfers (not block or item counts)
+        now, r = time.monotonic(), self._rate
+        if r and done < r[-1][1]:
+            r.clear()
+        r.append((now, done))
+        while len(r) > 2 and now - r[0][0] > 3:
+            r.popleft()
+        dt = now - r[0][0]
+        if total >= 64 * 1024 and dt >= 0.5 and done > r[0][1]:
+            text += f' · {human((done - r[0][1]) / dt)}/s'
+        self.bar.setFormat(text)
 
     def on_finished(self, job, result):
         self.busy = False
+        QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
         if job == 'state':
             if result == 'cold':
@@ -597,6 +640,7 @@ class MainWindow(QMainWindow):
 
     def on_failed(self, job, msg):
         self.busy = False
+        QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
         self.append_log(tr('Error ({job}): {msg}', job=job, msg=msg))
         if job not in ('state',):
@@ -648,11 +692,11 @@ class MainWindow(QMainWindow):
         return self.settings.value('last_dir', str(pathlib.Path.home() / 'Documents'))
 
     def check_contacts(self):
-        if self.state == 'warm' and not self.busy:
+        if self.state == 'warm' and self.idle():
             self.start('contacts')
 
     def scan(self):
-        if self.state == 'warm' and not self.busy:
+        if self.state == 'warm' and self.idle():
             self.start('scan')
 
     def do_backup(self):
@@ -791,7 +835,8 @@ class MainWindow(QMainWindow):
         self.poll.stop()
         self.worker.cancel()
         self.thread.quit()
-        self.thread.wait(3000)
+        # a job stops at its next check (after the current 1 MiB read: ~5 s with the original firmware)
+        self.thread.wait(10000)
         super().closeEvent(e)
 
 

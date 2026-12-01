@@ -36,7 +36,7 @@ Command handler table at firmware `0x0736` (Keil switch). Host helpers in EZClie
 | Cmd | Packet | Effect |
 |---|---|---|
 | `0x01` | `01 a0 a1 a2` | ROM read: set address, then each 64-byte packet on EP 0x82 is the next 32 halfwords (EP2 IN ISR keeps refilling). [`0x422230`] |
-| `0x02` | `02 a0 a1 a2 sub x` | Flash programming modes (`sub` = 0x65/0x66/0x67/0x68/0x69); uses Intel-style status `0x70`, waits for bit 7. **Writes flash.** |
+| `0x02` | `02 00 lo hi sub` | Flash programming modes; `0x66` = AMD write-buffer programming (used for this cart), others are for other flash types (`0x65`/`0x69` use Intel status `0x70`). Data follows on EP 0x02. **Writes flash.** |
 | `0x03` | `03 lo hi` | SRAM read stream on EP 0x82 (byte-wide). [`0x4223A0`] |
 | `0x04` | `04 lo hi` | SRAM write; data on EP 0x02. [`0x422400`] |
 | `0x05` | `05` | Open session (ref-counted): sets a flag so the main loop stops idling the bus (`OUTC = 0x5F`), `OUTC = 0x9F`. **Needed for chained reads**: without it every packet after the first starts with `FFFF` and comes from a random address. [`0x4225B0`] |
@@ -88,9 +88,53 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 - Contact quality matters: dirty edge contacts gave non-repeatable reads on every AD line; isopropyl alcohol fixed it.
   Always compare two passes.
 
+## Writing (not yet tried on hardware)
+
+Sources: firmware `0x037B` / `0x114A` / `0x14E6`, Free EZ Tool `ezwrite_doerase`, `ezwrite_dowrite`,
+`ezwrite_write`, `ezwrite_multiwrite` (USB captures of EZClient).
+
+The flash is AMD command set (MirrorBit style, write buffer). Commands go to halfword addresses `0xAAA`/`0x554`
+and `0xAAB`/`0x555` (the two chips), data in the low byte. Inside a session (0x05), with `0x09C40000 = 0x15FF`
+and the AMD reset block (`cb4`) sent first.
+
+**Erase** (per 128 KiB block `i`, halfword address `i << 16`):
+
+```
+cb7: AAA=AA 554=55 AAA=80 AAA=AA 554=55 ; then (i<<16)+0 = 0x30
+cb8: AAB=AA 555=55 AAB=80 AAB=AA 555=55 ; then (i<<16)+1 = 0x30
+poll 0x1A at (i<<16) every 100 ms until FFFF, then read (i<<16)+0/+1 again
+```
+
+**Program** 32 KiB at byte offset `o` (32 KiB aligned): command `02 00 lo hi 66` on EP 0x04 where
+`(hi << 16 | lo << 8)` is the halfword address (`o / 2`), then 0x8000 bytes on EP 0x02. Firmware mode 0x66,
+per 64-byte packet: wait ready (toggle poll, `0x114A`), unlock (`0x14E6`), `0x25` (write to buffer),
+count `0x0F`, 32 halfwords, `0x29` (program buffer). Send `cb4` before each 32 KiB block.
+
+**Loader list** (fields in each item's GBA header, found in the owner's backup):
+
+| Offset | Meaning | EZLoader | FF6 Advance | Pokemon LG |
+|---|---|---|---|---|
+| `0xB4` | `0x80` on the loader, `0x00` on games | 80 | 00 | 00 |
+| `0xB5` | always `0xC0` | C0 | C0 | C0 |
+| `0xB8-B9` | size in 32 KiB blocks | 3 | 0x13E | 0x1D7 |
+| `0xBA-BB` | save size in 4 KiB units | 0 | 8 (32 KiB) | 0x20 (128 KiB) |
+| `0xBC` | save type (guess: 1 SRAM, 3 Flash 1M) | 0 | 1 | 3 |
+| `0xBD` | header checksum, recomputed | | | |
+| `0xBE` | `0xCE` more items follow, `0xCF` last | CE | CE | CF |
+| `0xBF` | `0x1B` loader, `0x00` games | 1B | 00 | 00 |
+
+Menu names live in the loader's second 32 KiB block at `0x7A00` (cart `0xFA00`): records `18 len name`
+("FF6ADVANCE", "Pokemon Verde Hoja"), `FF` after the last one. EZClient also writes the save area
+(command 0x04, SRAM) when it rewrites the cart: never do that without backing up the SRAM first.
+
+Appending a game only needs: erase fresh blocks after the last item, program the game with its header
+fields set, then turn the previous item's `0xBE` from `CF` to `CE` (only clears bit 0, no erase) and add
+its name record in the `FF` area at `0xFA00+` (also only clears bits).
+
 ## Still open
 
 - Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.
 - What the cb3 block (halfwords 0x52-0x54, 0x62/0x64) talks to (CPLD or RTC).
-- Commands 0x20, 0x21 and the 0x02 sub-modes in detail (only needed for writing).
+- Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.
+- First real erase/program test, in the free area after the last item.
 - Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

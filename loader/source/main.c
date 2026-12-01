@@ -33,6 +33,12 @@ int main(void) {
     int n = list_read(CART, CART_BYTES, items, MAX_ITEMS);
     int sel = n > 1 ? 1 : 0;
     draw(n, sel);
+    // The A press that started us from the EZLoader may still be held: wait until every key is released,
+    // otherwise it would count as a new press and boot the first game straight away.
+    do {
+        VBlankIntrWait();
+        scanKeys();
+    } while (keysHeld());
     for (;;) {
         VBlankIntrWait();
         scanKeys();

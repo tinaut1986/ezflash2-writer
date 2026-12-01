@@ -67,6 +67,38 @@ class Flasher:
         time.sleep(0.02)
 
 
+def rewrite_block(cart, block, new, expect_old=None):
+    """Replace a whole 128 KiB erase block: erase it and program `new`, then verify.
+
+    expect_old, if given, must match the block before anything is erased (guards against acting on a
+    cart that is not in the state the caller planned for). 32 KiB chunks that are all FF are skipped.
+    """
+    if len(new) != ERASE:
+        raise ValueError('rewrite_block needs exactly 128 KiB')
+    off = block * ERASE
+    f = Flasher(cart)
+    f.read_mode()
+    old = cart.read(off, ERASE)
+    if expect_old is not None and old != expect_old:
+        raise FlashError(f'El bloque 0x{block:X} no tiene el contenido esperado; no se toca.')
+    if old == new:
+        return 0
+    f.write_mode()
+    f.erase_block(block)
+    f.read_mode()
+    if cart.read(off, ERASE) != b'\xff' * ERASE:
+        raise FlashError(f'El bloque 0x{block:X} no ha quedado vacío tras borrarlo.')
+    f.write_mode()
+    for o in range(0, ERASE, CHUNK):
+        part = new[o:o + CHUNK]
+        if part != b'\xff' * CHUNK:
+            f.program(off + o, part)
+    f.read_mode()
+    if cart.read(off, ERASE) != new:
+        raise FlashError(f'El bloque 0x{block:X} no coincide tras regrabarlo. Restaura desde la copia de seguridad.')
+    return 1
+
+
 def check_bits_only(old, new):
     """True if new can be programmed over old without an erase (only 1 -> 0 changes)."""
     return all((o & n) == n for o, n in zip(old, new))

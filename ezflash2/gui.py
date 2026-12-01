@@ -6,12 +6,16 @@ import pathlib
 import sys
 import traceback
 
+import usb.core
+
 from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QPalette
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath,
+                           QPalette, QPixmap)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QInputDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 from . import __version__, contacts, firmware, usbdev
@@ -64,9 +68,95 @@ def human(n):
     return f'{n / MIB:.2f} MB' if n >= MIB else f'{n / 1024:.0f} KB'
 
 
+# Categorical slots (dark mode), validated on the app surface #1e2024 with the dataviz validator:
+# lightness band, chroma, adjacent CVD (worst 8.4) and normal-vision (19.3) separation, >= 3:1 contrast.
+SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
+LOADER_COLOR = '#6b7078'    # the EZLoader: neutral, it is not a game
+OTHER_COLOR = '#8b9099'     # games past the 8th slot fold into one neutral (never a cycled hue)
+TRACK_COLOR = '#30343b'     # free space
+
+
+def item_color(index):
+    if index == 0:
+        return LOADER_COLOR
+    return SERIES[index - 1] if index - 1 < len(SERIES) else OTHER_COLOR
+
+
+def human_amount(done, total):
+    """'12.30 MB de 32.00 MB' for byte counts, '3 de 152' for small counts (blocks, items)."""
+    if total >= 64 * 1024:
+        return f'{human(done)} de {human(total)}'
+    return f'{done} de {total}'
+
+
+class UsageBar(QWidget):
+    """Thin segmented bar: one segment per list item over the cart size, free space as the track.
+    Hover shows the part's name, size and share; the table's colour dots are its legend."""
+    HEIGHT = 10
+    GAP = 2
+
+    def __init__(self, total):
+        super().__init__()
+        self.total = total
+        self.parts = []          # (name, size, color)
+        self.setMinimumHeight(self.HEIGHT + 4)
+        self.setMouseTracking(True)
+
+    def set_parts(self, parts):
+        self.parts = parts
+        used = sum(s for _, s, _ in parts)
+        free = self.total - used
+        self.setAccessibleName('Ocupación: ' + ', '.join(f'{n} {human(s)}' for n, s, _ in parts) +
+                               f', libre {human(free)}')
+        self.update()
+
+    MIN_PART = 6    # px: every part stays visible; exact sizes are in the tooltip and the table
+
+    def _rects(self):
+        w = self.width()
+        widths = [size * w / self.total for _, size, _ in self.parts]
+        small = [i for i, pw in enumerate(widths) if 0 < pw < self.MIN_PART]
+        if small:
+            extra = sum(self.MIN_PART - widths[i] for i in small)
+            big = sum(pw for i, pw in enumerate(widths) if i not in small)
+            scale = (big - extra) / big if big > extra else 1.0
+            widths = [self.MIN_PART if i in small else pw * scale for i, pw in enumerate(widths)]
+        x = 0.0
+        out = []
+        for (name, size, color), pw in zip(self.parts, widths):
+            out.append((x, pw, name, size, color))
+            x += pw
+        return out
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        y = (self.height() - self.HEIGHT) / 2
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, y, self.width(), self.HEIGHT), self.HEIGHT / 2, self.HEIGHT / 2)
+        p.setClipPath(clip)
+        p.fillRect(QRectF(0, y, self.width(), self.HEIGHT), QColor(TRACK_COLOR))
+        surface = self.palette().color(QPalette.Base)
+        for x, pw, _, _, color in self._rects():
+            p.fillRect(QRectF(x, y, pw, self.HEIGHT), QColor(color))
+            p.fillRect(QRectF(x + pw - self.GAP / 2, y, self.GAP, self.HEIGHT), surface)   # 2px surface gap
+        p.end()
+
+    def mouseMoveEvent(self, e):
+        x = e.position().x()
+        for rx, pw, name, size, _ in self._rects():
+            if rx <= x < rx + pw:
+                QToolTip.showText(e.globalPosition().toPoint(),
+                                  f'{name}\n{human(size)} · {size * 100 / self.total:.1f} %', self)
+                return
+        used = sum(s for _, s, _ in self.parts)
+        QToolTip.showText(e.globalPosition().toPoint(),
+                          f'Libre\n{human(self.total - used)} · {(self.total - used) * 100 / self.total:.1f} %', self)
+
+
 class Worker(QObject):
     """Runs one job at a time on its own thread."""
-    progress = Signal(int, int, str)
+    progress = Signal(object, object, str)
     finished = Signal(str, object)      # job name, result
     failed = Signal(str, str)           # job name, message
     log = Signal(str)
@@ -86,12 +176,24 @@ class Worker(QObject):
             self.finished.emit(job, result)
         except (BackupError, AddGameError, FlashError) as e:
             self.failed.emit(job, str(e))
+        except usb.core.USBTimeoutError:
+            self.log.emit(traceback.format_exc())
+            self.failed.emit(job, 'El grabador ha dejado de responder. Desenchúfalo, espera unos segundos y vuelve '
+                                  'a enchufarlo. Si estabas escribiendo, comprueba la tarjeta y, si hace falta, '
+                                  'usa «Restaurar instantánea…».')
+        except usb.core.USBError as e:
+            if getattr(e, 'errno', None) == 13 or 'Access denied' in str(e):
+                self.failed.emit(job, 'El grabador lo está usando otro programa (¿otra ventana de esta app?). '
+                                      'Ciérralo y vuelve a intentarlo.')
+            else:
+                self.log.emit(traceback.format_exc())
+                self.failed.emit(job, f'Error de USB: {e}')
         except Exception as e:  # noqa: BLE001
             self.log.emit(traceback.format_exc())
             self.failed.emit(job, f'{type(e).__name__}: {e}')
 
     def _prog(self, done, total, phase):
-        self.progress.emit(int(done * 1000 / max(total, 1)), 1000, phase)
+        self.progress.emit(int(done), int(total), phase)
 
     # jobs ----------------------------------------------------------------------------------
     def job_state(self, _):
@@ -301,7 +403,7 @@ class MainWindow(QMainWindow):
         edit_row.addStretch(1)
         edit_row.addWidget(self.snap_label)
         cl.addLayout(edit_row)
-        self.usage = QProgressBar(textVisible=False, maximum=CART_BYTES // 1024)
+        self.usage = UsageBar(CART_BYTES)
         cl.addWidget(self.usage)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(['Nombre en el menú', 'Título', 'Código', 'Tamaño', 'Posición',
@@ -329,6 +431,7 @@ class MainWindow(QMainWindow):
         # progress row
         pr = QHBoxLayout()
         self.phase = QLabel('', objectName='muted')
+        self.phase.setMinimumWidth(420)
         self.bar = QProgressBar(maximum=1000, textVisible=False)
         self.cancel_btn = QPushButton('Cancelar', clicked=self.worker.cancel)
         pr.addWidget(self.phase)
@@ -393,10 +496,11 @@ class MainWindow(QMainWindow):
         if not self.busy:
             self.start('state')
 
-    def on_progress(self, v, m, phase):
-        self.bar.setMaximum(m)
-        self.bar.setValue(v)
-        self.phase.setText(phase)
+    def on_progress(self, done, total, phase):
+        total = max(total, 1)
+        self.bar.setMaximum(1000)
+        self.bar.setValue(int(done * 1000 / total))
+        self.phase.setText(f'{phase} · {human_amount(done, total)} · {done * 100 // total} %')
 
     def on_finished(self, job, result):
         self.busy = False
@@ -422,7 +526,6 @@ class MainWindow(QMainWindow):
                 self.cart_title.setText('EZ-Flash II · 256 Mbit')
                 self.cart_detail.setText(f'{len(self.items)} elementos · {human(used)} usados de '
                                          f'{human(CART_BYTES)} · {human(CART_BYTES - used)} libres')
-                self.usage.setValue(used // 1024)
             self.append_log(f'Tarjeta leída: {len(self.items)} elementos.')
         elif job == 'contacts':
             msg = contacts.describe(result)
@@ -488,8 +591,24 @@ class MainWindow(QMainWindow):
                 if c == 5 and not it.header_ok:
                     cell.setForeground(QColor('#d9534f'))
                 self.table.setItem(r, c, cell)
-        if not self.items:
-            self.usage.setValue(0)
+            self.table.item(r, 0).setIcon(self.swatch(item_color(r)))
+        parts = []
+        for r, it in enumerate(self.items):
+            name = '(cargador) EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
+            parts.append((name, it.size, item_color(r)))
+        self.usage.set_parts(parts)
+
+    @staticmethod
+    def swatch(color):
+        pm = QPixmap(12, 12)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(1, 1, 10, 10)
+        p.end()
+        return QIcon(pm)
 
     # --- actions -------------------------------------------------------------------------------
     def last_dir(self):

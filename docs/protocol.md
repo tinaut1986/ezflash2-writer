@@ -93,7 +93,10 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 - Contact quality matters: dirty edge contacts gave non-repeatable reads on every AD line; isopropyl alcohol fixed it.
   Always compare two passes.
 
-## Writing (not yet tried on hardware)
+## Writing (confirmed on hardware 2026-12-01, tools/write_test.py)
+
+First test, in the free block `0xC6` (0x18C0000): erase 0.61 s per 128 KiB, 32 KiB programmed and read
+back identical in under a second, the rest of the cart unchanged.
 
 Sources: firmware `0x037B` / `0x114A` / `0x14E6`, Free EZ Tool `ezwrite_doerase`, `ezwrite_dowrite`,
 `ezwrite_write`, `ezwrite_multiwrite` (USB captures of EZClient).
@@ -141,5 +144,4 @@ its name record in the `FF` area at `0xFA00+` (also only clears bits).
 - Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.
 - What the cb3 block (halfwords 0x52-0x54, 0x62/0x64) talks to (CPLD or RTC).
 - Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.
-- First real erase/program test, in the free area after the last item.
 - Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

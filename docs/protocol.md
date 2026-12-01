@@ -135,9 +135,13 @@ Menu names live in the loader's second 32 KiB block at `0x7A00` (cart `0xFA00`):
 ("FF6ADVANCE", "Pokemon Verde Hoja"), `FF` after the last one. EZClient also writes the save area
 (command 0x04, SRAM) when it rewrites the cart: never do that without backing up the SRAM first.
 
+The EZLoader also has a **password table** (pointer at loader `0x7308 + 0x14`, magic `0xAB3D4562` at `+0x10`;
+`0x15BF0` on this cart): 8 bytes per game (games counted from 0, the loader excluded). All zero = no password;
+an entry left `FF` makes the EZLoader ask for a password when the game is started.
+
 Appending a game only needs: erase fresh blocks after the last item, program the game with its header
 fields set, then turn the previous item's `0xBE` from `CF` to `CE` (only clears bit 0, no erase) and add
-its name record in the `FF` area at `0xFA00+` (also only clears bits).
+its name record in the `FF` area at `0xFA00+` and zero its password entry (also only clears bits).
 
 ## Still open
 

@@ -8,8 +8,10 @@ whose 32-bit unsigned drivers do not load on current Windows.
 ![EZ-Flash II Writer](docs/img/app-0.3.png)
 
 - Detects the writer (no device / no driver / cold / ready) and loads its firmware by itself when it is plugged in.
-- The firmware is not shipped: the first time, point the app at your EZClient `.zip` (or `ezwinit.sys`); it is
-  extracted and kept in `%LOCALAPPDATA%\EZFlash2Writer`.
+- Two writer firmwares (Settings > Advanced): the project's **open firmware** (`firmware/ezwriter.c`, shipped
+  as `ezflash2/ezwriter_open.hex`; still being tested on hardware, see issue #1) or the **original**, which is
+  not shipped: point the app at your EZClient `.zip` (or `ezwinit.sys`) once; it is extracted and kept in
+  `%LOCALAPPDATA%\EZFlash2Writer`. The original is the default until the open one has been checked.
 - Reads the EZ-Flash II loader list (title, code, size, position, header check) and the used/free space.
 - Full backup (32 MB image read twice and compared, plus each item as `.gba` and a `contents.json` with hashes).
 - Export selected items (each read twice and compared).
@@ -58,6 +60,8 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `tools/ez_probe.py`, `tools/ez_dump.py` - EZ-Flash detect/header check and full dump + per-item split.
 - `ezflash2/freezetool_blocks.json` - EZClient command blocks captured by Free EZ Tool (GPLv2).
 - `docs/protocol.md` - the USB protocol as far as it is known.
+- `firmware/` - open AN2131 firmware in C (SDCC: `winget install SDCC.SDCC`, then `python firmware/build.py`).
+- `tools/fw_check.py` - read-only comparison of the open firmware against the original on the same cart.
 
 ## Plan
 

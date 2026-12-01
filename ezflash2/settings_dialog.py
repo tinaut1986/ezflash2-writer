@@ -14,6 +14,8 @@ DEFAULTS = {
     'snap_keep': 10,
     'full_backup_before_edit': False,
     'check_updates': False,
+    # 'original' until the open firmware has been checked on hardware (tools/fw_check.py, issue #1)
+    'firmware': 'original',
 }
 
 
@@ -129,14 +131,21 @@ class SettingsDialog(QDialog):
     def _advanced(self):
         w = QWidget()
         f = QFormLayout(w)
+        self.fw_kind = QComboBox()
+        self.fw_kind.addItem(tr('Propio (incluido en la app)'), 'open')
+        self.fw_kind.addItem(tr('Original de EZClient'), 'original')
+        self.fw_kind.setCurrentIndex(max(0, self.fw_kind.findData(get(self.settings, 'firmware'))))
+        f.addRow(tr('Firmware del grabador'), _left(self.fw_kind))
+        f.addRow('', _hint(tr('El propio lee de una vez toda la tarjeta y borra sin que el PC tenga que esperar; '
+                              'aún está en pruebas. El cambio se aplica la próxima vez que enchufes el grabador.')))
         recs = firmware.load_stored()
         where = str(firmware.stored_path()) if firmware.stored_path().is_file() else tr('copia del proyecto (fw/)')
         self.fw_label = QLabel(f'{sum(len(d) for _, d in recs)} bytes · {where}' if recs else tr('No hay firmware'))
         self.fw_label.setWordWrap(True)
-        f.addRow(tr('Firmware del grabador'), self.fw_label)
+        f.addRow(tr('Firmware original'), self.fw_label)
         again = QPushButton(tr('Extraer de otro ZIP o ezwinit.sys…'), clicked=self._reload_firmware)
         f.addRow('', _left(again))
-        f.addRow('', _hint(tr('El firmware no viene con la app: se saca de tu copia del paquete original de EZClient '
+        f.addRow('', _hint(tr('El original no viene con la app: se saca de tu copia del paquete de EZClient '
                               'y se carga en el grabador cada vez que se enchufa.')))
         return w
 
@@ -166,4 +175,5 @@ class SettingsDialog(QDialog):
         self.settings.setValue('snap_dir', self.snap_dir.text().strip() or default_snap_dir())
         self.settings.setValue('snap_keep', self.snap_keep.value())
         self.settings.setValue('full_backup_before_edit', self.full_backup.isChecked())
+        self.settings.setValue('firmware', self.fw_kind.currentData())
         self.accept()

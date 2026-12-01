@@ -143,6 +143,29 @@ Appending a game only needs: erase fresh blocks after the last item, program the
 fields set, then turn the previous item's `0xBE` from `CF` to `CE` (only clears bit 0, no erase) and add
 its name record in the `FF` area at `0xFA00+` and zero its password entry (also only clears bits).
 
+## Open firmware (`firmware/ezwriter.c`)
+
+Same VID:PID, endpoints and commands as above; product string `EZ-Writer open firmware` (bcdDevice = version),
+which is how the app tells the two apart. Cart bus sequences are the original's, value for value.
+
+Behaviour changes:
+
+- USB is polled in the main loop (no interrupts); EP2 IN, then EP2 OUT, then EP4 OUT, so a command never
+  overtakes queued data. Long jobs run one step per pass, so control requests are always answered.
+- `0x01` (and `0x31`) send the address again at each 128 KiB boundary: one read can cross windows.
+- Mode `0x66` polls the flash at the address it just programmed (the original polled the next one) and gives
+  up after ~2 s (counted, see `0x30`) instead of hanging. Only sub-mode `0x66` of `0x02` is implemented.
+- Outside a session the bus is parked (`OUTC = 0x5F`) only when nothing is running.
+
+New commands:
+
+| Cmd | Packet | Effect |
+|---|---|---|
+| `0x30` | `30` | Status on EP 0x84: `EZOF`, major, minor, flash timeouts, busy bits (1 erasing, 2 programming, 4 streaming), sessions, erase status/done/failed block. |
+| `0x31` | `31 a0 a1 a2 n0 n1` | ROM read of exactly n 64-byte packets on EP 0x82, both buffers kept full, no session needed, nothing left armed afterwards. |
+| `0x32` | `32 blk cnt` | Erase `cnt` 128 KiB blocks from `blk` (sequences cb7/cb8, done when both chips read FFFF, ~15 s limit per block). Runs in the background; reply `ER status done failed` on EP 0x84. Other commands wait until it ends, except `0x30`. Needs write mode (`0x09C40000 = 0x15FF`) first, as before. |
+| `0x33` | `33 lo hi n0 n1` | SRAM read of n packets on EP 0x82. |
+
 ## Still open
 
 - Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.

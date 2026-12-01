@@ -1,7 +1,8 @@
-"""EZ-Writer 8051 firmware: extract it from the original driver package and upload it.
+"""EZ-Writer 8051 firmware: the project's own (firmware/ezwriter.c) or the original one, and upload.
 
-The firmware is not shipped with this project. It is pulled out of the user's own copy of the
-original EZClient package: either the .zip, the USB_Drivers folder, or ezwinit.sys itself.
+The open firmware ships with the app (ezwriter_open.hex, built from firmware/). The original is not
+shipped: it is pulled out of the user's own copy of the EZClient package (the .zip, the USB_Drivers
+folder, or ezwinit.sys itself).
 """
 import os
 import pathlib
@@ -119,6 +120,19 @@ def load_stored():
 def save(recs):
     store_dir().mkdir(parents=True, exist_ok=True)
     stored_path().write_text(to_ihex(recs))
+
+
+OPEN_HEX = pathlib.Path(__file__).resolve().parent / 'ezwriter_open.hex'
+KINDS = ('open', 'original')
+
+
+def load_open():
+    return from_ihex(OPEN_HEX.read_text()) if OPEN_HEX.is_file() else None
+
+
+def load(kind):
+    """Records for the firmware the user chose ('open' or 'original'), or None if it is missing."""
+    return load_open() if kind == 'open' else load_stored()
 
 
 # --- upload ----------------------------------------------------------------------------------

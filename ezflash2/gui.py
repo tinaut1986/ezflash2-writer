@@ -7,6 +7,7 @@ import sys
 import traceback
 
 import usb.core
+import usb.util
 
 from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
 from PySide6.QtCore import QRectF
@@ -37,7 +38,7 @@ STATE_TEXT = {
     'cold-nofirmware': ('Falta el firmware', 'Indica el ZIP de EZClient o el archivo ezwinit.sys (solo una vez).',
                         '#d9a441'),
     'cold-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0547:2131 con Zadig.', '#d9534f'),
-    'warm-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0548:1005 «EZ-Writer fujitsu» con Zadig.',
+    'warm-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0548:1005 («EZ-Writer fujitsu» o «EZ-Writer open firmware») con Zadig.',
                       '#d9534f'),
     'warm': ('Grabador listo', '', '#3fb950'),
 }
@@ -202,11 +203,15 @@ class Worker(QObject):
     def job_state(self, _):
         return usbdev.state()
 
-    def job_wake(self, _):
-        recs = firmware.load_stored()
+    def job_wake(self, kind):
+        recs = firmware.load(kind or 'original')
         st = usbdev.ensure_warm(recs)
         if st == 'warm':
             self.log.emit(tr('Firmware cargado: el grabador aparece como 0548:1005.'))
+            dev = usbdev.find(usbdev.WARM)
+            if dev is not None:
+                self.log.emit(tr('Firmware en el grabador: {name}', name=usbdev.product_name(dev) or '?'))
+                usb.util.dispose_resources(dev)
         return st
 
     def job_scan(self, _):
@@ -528,7 +533,7 @@ class MainWindow(QMainWindow):
         if job == 'state':
             if result == 'cold':
                 self.show_state('cold')
-                self.start('wake')
+                self.start('wake', settings_dialog.get(self.settings, 'firmware'))
                 return
             self.show_state(result)
         elif job == 'wake':

@@ -72,12 +72,27 @@ def ensure_warm(firmware_recs, timeout=6.0):
     return st
 
 
+OPEN_PRODUCT = 'EZ-Writer open firmware'   # product string of firmware/ezwriter.c
+PACKET = 64
+MAX_PACKETS = 0xFFFF                      # counted reads (0x31 / 0x33) take a 16-bit packet count
+
+
+def product_name(dev):
+    try:
+        return usb.util.get_string(dev, dev.iProduct) or ''
+    except (usb.core.USBError, ValueError, NotImplementedError):
+        return ''
+
+
 class Writer:
     def __init__(self):
         self.dev = find(WARM)
         if self.dev is None:
             raise RuntimeError('0548:1005 not found: the writer needs its firmware first')
         self.dev.set_configuration()
+        self.product = product_name(self.dev)
+        # our firmware: counted reads across 128 KiB windows, erase in the firmware, status command
+        self.open_fw = self.product == OPEN_PRODUCT
 
     def release(self):
         usb.util.dispose_resources(self.dev)
@@ -105,6 +120,44 @@ class Writer:
         """Sequential ROM read of n bytes (n multiple of 64) at byte offset off."""
         self.cmd([0x01] + self._a(off))
         return bytes(self.dev.read(EP_DATA_IN, n, timeout=60000))
+
+    # --- open firmware only --------------------------------------------------------
+    def read_counted(self, off, n):
+        """ROM read of n bytes (multiple of 64) with command 0x31: one command per 4 MiB, double
+        buffered, and the firmware re-sends the address at every 128 KiB boundary."""
+        out = bytearray()
+        while n:
+            packets = min(n // PACKET, MAX_PACKETS)
+            self.cmd([0x31] + self._a(off) + [packets & 0xFF, packets >> 8], settle=0)
+            out += bytes(self.dev.read(EP_DATA_IN, packets * PACKET, timeout=60000))
+            off += packets * PACKET
+            n -= packets * PACKET
+        return bytes(out)
+
+    def read_sram_counted(self, addr, n):
+        """SRAM read of n bytes (multiple of 64) at 16-bit SRAM address addr, command 0x33."""
+        packets = n // PACKET
+        self.cmd([0x33, addr & 0xFF, (addr >> 8) & 0xFF, packets & 0xFF, packets >> 8], settle=0)
+        return bytes(self.dev.read(EP_DATA_IN, n, timeout=20000))
+
+    def status(self):
+        """Command 0x30: dict with version, flash timeouts, busy flags and the last erase result."""
+        self.cmd([0x30], settle=0)
+        r = bytes(self.dev.read(EP_REPLY, 64, timeout=1000))
+        if r[:4] != b'EZOF':
+            raise IOError(f'unexpected status reply {r[:12].hex()}')
+        return {'version': f'{r[4]}.{r[5]}', 'flash_timeouts': r[6], 'erasing': bool(r[7] & 1),
+                'programming': bool(r[7] & 2), 'streaming': bool(r[7] & 4), 'sessions': r[8],
+                'erase_status': r[9], 'erase_done': r[10], 'erase_failed': r[11]}
+
+    def erase(self, block, count=1, timeout_per_block=15.0):
+        """Command 0x32: erase `count` 128 KiB blocks from `block`; the firmware waits for the flash and
+        replies when done. Returns (ok, blocks_done, failed_block)."""
+        self.cmd([0x32, block & 0xFF, count & 0xFF], settle=0)
+        r = bytes(self.dev.read(EP_REPLY, 64, timeout=int(1000 * (2 + timeout_per_block * count))))
+        if r[:2] != b'ER':
+            raise IOError(f'unexpected erase reply {r[:8].hex()}')
+        return r[2] == 0, r[3], r[4]
 
     def write16(self, off, value):
         """One bus write cycle (command 0x19)."""

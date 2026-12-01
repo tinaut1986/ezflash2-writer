@@ -119,10 +119,15 @@ class EZCart:
             page, inner = divmod(off, PAGE)
             if page != self.page:
                 self.select_page(page)
-            # The EZ-Flash II address counter only increments A1-A16: a sequential read wraps at every
-            # 128 KiB boundary. Each 128 KiB window needs its own address phase.
-            chunk = min(n, WINDOW - inner % WINDOW)
-            out += self.w.read(inner, chunk)
+            if self.w.open_fw and inner % 64 == 0 and n >= 64:
+                # our firmware sends the address again at each 128 KiB boundary by itself
+                chunk = min(n - n % 64, PAGE - inner)
+                out += self.w.read_counted(inner, chunk)
+            else:
+                # The EZ-Flash II address counter only increments A1-A16: a sequential read wraps at
+                # every 128 KiB boundary. Each 128 KiB window needs its own address phase.
+                chunk = min(n, WINDOW - inner % WINDOW)
+                out += self.w.read(inner, chunk)
             off += chunk
             n -= chunk
         return bytes(out)
@@ -136,8 +141,11 @@ class EZCart:
         try:
             for start in range(0, self.SRAM_BYTES, 0x10000):
                 self._reg(0xE0, start >> 12)
-                self.w.cmd([0x03, 0x00, 0x00])
-                out += bytes(self.w.dev.read(0x82, 0x10000, timeout=20000))
+                if self.w.open_fw:
+                    out += self.w.read_sram_counted(0, 0x10000)
+                else:
+                    self.w.cmd([0x03, 0x00, 0x00])
+                    out += bytes(self.w.dev.read(0x82, 0x10000, timeout=20000))
         finally:
             self._reg(0xE0, 0)
         return bytes(out)

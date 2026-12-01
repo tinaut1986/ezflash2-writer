@@ -49,7 +49,6 @@
   "Indica el ZIP de EZClient o el archivo ezwinit.sys (solo una vez).": "Point to the EZClient ZIP or the ezwinit.sys file (only once).",
   "Sin driver USB": "No USB driver",
   "Instala WinUSB para el dispositivo 0547:2131 con Zadig.": "Install WinUSB for device 0547:2131 with Zadig.",
-  "Instala WinUSB para el dispositivo 0548:1005 «EZ-Writer fujitsu» con Zadig.": "Install WinUSB for device 0548:1005 “EZ-Writer fujitsu” with Zadig.",
   "Grabador listo": "Writer ready",
   "{done} de {total}": "{done} of {total}",
   "Ocupación: {parts}, libre {free}": "Usage: {parts}, free {free}",
@@ -187,7 +186,6 @@
   "Siempre activo: con un falso contacto, la tarjeta se lee o se escribe desde otra posición.": "Always on: with a bad contact, the cart is read or written at another position.",
   "El actualizador llegará en una versión futura.": "The updater will come in a future version.",
   "No hay firmware": "No firmware",
-  "El firmware no viene con la app: se saca de tu copia del paquete original de EZClient y se carga en el grabador cada vez que se enchufa.": "The firmware does not ship with the app: it is taken from your copy of the original EZClient package and loaded into the writer every time it is plugged in.",
   "No se pudo extraer: {e}": "Could not extract: {e}",
   "ninguna": "none",
   "SRAM": "SRAM",
@@ -197,5 +195,12 @@
   "EEPROM": "EEPROM",
   "No hay firmware del EZ-Writer (0548:1005) en este archivo.": "There is no EZ-Writer (0548:1005) firmware in this file.",
   "No hay ningún ezwinit.sys dentro de {path}.": "There is no ezwinit.sys inside {path}.",
-  "El ZIP no contiene ezwinit.sys.": "The ZIP does not contain ezwinit.sys."
+  "El ZIP no contiene ezwinit.sys.": "The ZIP does not contain ezwinit.sys.",
+  "Instala WinUSB para el dispositivo 0548:1005 («EZ-Writer fujitsu» o «EZ-Writer open firmware») con Zadig.": "Install WinUSB for device 0548:1005 (“EZ-Writer fujitsu” or “EZ-Writer open firmware”) with Zadig.",
+  "Firmware en el grabador: {name}": "Firmware in the writer: {name}",
+  "Propio (incluido en la app)": "Open (included with the app)",
+  "Original de EZClient": "Original from EZClient",
+  "Firmware original": "Original firmware",
+  "El propio lee de una vez toda la tarjeta y borra sin que el PC tenga que esperar; aún está en pruebas. El cambio se aplica la próxima vez que enchufes el grabador.": "The open one reads the whole card in one go and erases without the PC having to wait; it is still being tested. The change applies the next time you plug the writer in.",
+  "El original no viene con la app: se saca de tu copia del paquete de EZClient y se carga en el grabador cada vez que se enchufa.": "The original does not ship with the app: it is taken from your copy of the EZClient package and loaded into the writer every time it is plugged in."
 }

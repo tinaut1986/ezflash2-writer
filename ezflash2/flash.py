@@ -43,6 +43,13 @@ class Flasher:
     # operations (call write_mode() first, read_mode() before reading) ---------------------------
     def erase_block(self, block, timeout=15.0):
         """Erase 128 KiB block `block` on both chips; waits until it reads FFFF."""
+        if self.w.open_fw:
+            t = time.time()
+            ok, _, _ = self.w.erase(block, 1, timeout_per_block=timeout)
+            if not ok:
+                raise FlashError(tr('El borrado del bloque {block} no terminó en {s} s.', block=f'0x{block:X}',
+                                     s=f'{timeout:.0f}'))
+            return time.time() - t
         hw = block << 16
         for a, v in ((0xAAA, 0xAA), (0x554, 0x55), (0xAAA, 0x80), (0xAAA, 0xAA), (0x554, 0x55)):
             self._w16(a, v)

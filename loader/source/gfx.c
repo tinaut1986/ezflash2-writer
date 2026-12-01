@@ -1,0 +1,150 @@
+#include <gba.h>
+#include "gfx.h"
+
+#define FB ((u16 *)0x06000000)
+#define REG_BLD_CNT (*(vu16 *)0x04000050)
+#define REG_BLD_Y   (*(vu16 *)0x04000054)
+#define RADIUS 5
+
+static u16 bg_row[SCREEN_H][4];          // per row, one colour per x % 4 (ordered dither)
+static u8 corner[RADIUS][RADIUS];          // coverage 0-16 of the top-left corner pixels
+static const u8 level_alpha[4] = {0, 6, 11, 16};
+
+static inline u16 blend(u16 d, u16 s, int a) {
+    int na = 16 - a;
+    int r = ((d & 31) * na + (s & 31) * a) >> 4;
+    int g = (((d >> 5) & 31) * na + ((s >> 5) & 31) * a) >> 4;
+    int b = (((d >> 10) & 31) * na + ((s >> 10) & 31) * a) >> 4;
+    return r | g << 5 | b << 10;
+}
+
+static inline void plot(int x, int y, u16 c, int a) {
+    if ((unsigned)x >= SCREEN_W || (unsigned)y >= SCREEN_H || a <= 0) return;
+    u16 *p = &FB[y * SCREEN_W + x];
+    *p = a >= 16 ? c : blend(*p, c, a);
+}
+
+// coverage 0-16 of pixel (px, py) by a circle of radius r centred at (cx, cy), all in 1/8 pixel units
+static int coverage(int px, int py, int cx, int cy, int r) {
+    int n = 0;
+    for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++) {
+            int dx = px + 1 + 2 * sx - cx, dy = py + 1 + 2 * sy - cy;
+            if (dx * dx + dy * dy <= r * r) n++;
+        }
+    return n;
+}
+
+void gfx_init(void) {
+    REG_BLD_CNT = 0x04 | 0x20 | 0x80;      // lighten BG2 and the backdrop (fade from/to white)
+    REG_BLD_Y = 16;                        // white while the first screen is drawn
+    SetMode(MODE_3 | BG2_ON);
+    // light: the GBA screen has no backlight, so the menu is dark text on near white. White at the top to
+    // a pale blue-grey at the bottom; 15-bit colour has few shades here, so the gradient
+    // is dithered with a 4x4 Bayer matrix (8-bit channels, +0-7 before dropping the low 3 bits)
+    static const u8 bayer[4][4] = {{0, 4, 1, 5}, {6, 2, 7, 3}, {1, 5, 0, 4}, {7, 3, 6, 2}};
+    for (int y = 0; y < SCREEN_H; y++) {
+        int r = 244 + (212 - 244) * y / (SCREEN_H - 1);
+        int g = 246 + (220 - 246) * y / (SCREEN_H - 1);
+        int b = 248 + (234 - 248) * y / (SCREEN_H - 1);
+        for (int x = 0; x < 4; x++) {
+            int d = bayer[y & 3][x];
+            bg_row[y][x] = RGB(r + d, g + d, b + d);
+        }
+    }
+    for (int j = 0; j < RADIUS; j++)
+        for (int i = 0; i < RADIUS; i++)
+            corner[j][i] = coverage(8 * i, 8 * j, 8 * RADIUS, 8 * RADIUS, 8 * RADIUS);
+}
+
+void gfx_bg(int x, int y, int w, int h) {
+    for (int yy = y; yy < y + h; yy++) {
+        const u16 *c = bg_row[yy];
+        u16 *p = &FB[yy * SCREEN_W];
+        for (int i = x; i < x + w; i++) p[i] = c[i & 3];
+    }
+}
+
+void gfx_rect(int x, int y, int w, int h, u16 c) {
+    for (int yy = y; yy < y + h; yy++) {
+        u16 *p = &FB[yy * SCREEN_W + x];
+        for (int i = 0; i < w; i++) p[i] = c;
+    }
+}
+
+void gfx_tint(int x, int y, int w, int h, u16 c, int a) {
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++) plot(xx, yy, c, a);
+}
+
+void gfx_round(int x, int y, int w, int h, u16 c) {
+    gfx_rect(x + RADIUS, y, w - 2 * RADIUS, h, c);
+    gfx_rect(x, y + RADIUS, RADIUS, h - 2 * RADIUS, c);
+    gfx_rect(x + w - RADIUS, y + RADIUS, RADIUS, h - 2 * RADIUS, c);
+    for (int j = 0; j < RADIUS; j++)
+        for (int i = 0; i < RADIUS; i++) {
+            int a = corner[j][i];
+            plot(x + i, y + j, c, a);
+            plot(x + w - 1 - i, y + j, c, a);
+            plot(x + i, y + h - 1 - j, c, a);
+            plot(x + w - 1 - i, y + h - 1 - j, c, a);
+        }
+}
+
+void gfx_circle(int cx, int cy, int r, u16 c) {
+    for (int y = cy - r; y <= cy + r; y++)
+        for (int x = cx - r; x <= cx + r; x++)
+            plot(x, y, c, coverage(8 * x, 8 * y, 8 * cx + 4, 8 * cy + 4, 8 * r + 4));
+}
+
+void gfx_hfade(int x, int y, int w, u16 c) {
+    for (int i = 0; i < w; i++) plot(x + i, y, c, 16 - i * 16 / w);
+}
+
+static const Glyph *glyph(const Font *f, char ch) {
+    u8 k = font_map[(u8)ch];
+    return k == 0xFF ? &f->g[font_map['?']] : &f->g[k];
+}
+
+int gfx_text_w(const Font *f, const char *s) {
+    int w = 0;
+    while (*s) w += glyph(f, *s++)->adv;
+    return w;
+}
+
+static int draw_char(const Font *f, int x, int y, char ch, u16 c) {
+    const Glyph *g = glyph(f, ch);
+    const u8 *b = f->bits + g->off;
+    int n = 0;
+    for (int yy = 0; yy < f->height; yy++)
+        for (int xx = 0; xx < g->w; xx++, n++) {
+            int v = (b[n >> 2] >> ((n & 3) * 2)) & 3;
+            if (v) plot(x + xx, y + yy, c, level_alpha[v]);
+        }
+    return x + g->adv;
+}
+
+int gfx_text(const Font *f, int x, int y, const char *s, u16 c, int max_x) {
+    if (x + gfx_text_w(f, s) <= max_x) {
+        while (*s) x = draw_char(f, x, y, *s++, c);
+        return x;
+    }
+    int dots = gfx_text_w(f, "...");
+    while (*s && x + glyph(f, *s)->adv + dots <= max_x) x = draw_char(f, x, y, *s++, c);
+    for (int i = 0; i < 3; i++) x = draw_char(f, x, y, '.', c);
+    return x;
+}
+
+void gfx_fade_in(void) {
+    for (int k = 16; k >= 0; k -= 2) {
+        VBlankIntrWait();
+        REG_BLD_Y = k;
+    }
+}
+
+void gfx_fade_out(void) {
+    for (int k = 0; k <= 16; k += 2) {
+        VBlankIntrWait();
+        REG_BLD_Y = k;
+    }
+}

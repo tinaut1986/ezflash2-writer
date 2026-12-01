@@ -26,6 +26,9 @@ whose 32-bit unsigned drivers do not load on current Windows.
   up at the end. Gaps show as empty space in the usage bar.
 - **Own loader** (Settings > Advanced, on by default): the next write replaces the EZLoader with the project's
   loader (`loader/`, `ezflash2/own_loader.gba`) as item 0, same size, so no game moves; it hides free gaps.
+  A newer build of the loader replaces an older one the same way. The menu is drawn in bitmap mode with
+  anti-aliased DejaVu fonts (`tools/build_font.py`), about 22 KB; the item keeps the EZLoader's 96 KiB so
+  the first game does not move (the code must end before the name table at 0xFA00).
   A copy of the EZLoader is kept in `%LOCALAPPDATA%\EZFlash2Writer\ezloader_original` plus the block-0 snapshot. Before writing, the erase blocks that will change are saved as a
   snapshot under `Documents\EZFlash2Writer`; every write is read back and verified.
 
@@ -70,6 +73,8 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `tools/fw_check.py` - read-only comparison of the open firmware against the original on the same cart.
 - `tools/fw_write_test.py` - erase/program/SRAM test in free space, everything put back and verified.
 - `tools/build_loader.py`, `tools/build_gap_stub.py` - build the GBA loader and the free-gap stub (devkitARM).
+- `tools/build_font.py` - rasterizes the loader's fonts into `loader/source/font_data.c` (Pillow; the result is committed).
+- `tools/loader_preview.py` - a small cart image with made-up games and a gap, to look at the loader in mGBA.
 - `tests/test_gaps.py`, `tests/test_own_loader.py` - offline tests on a cart image.
 
 ## Plan

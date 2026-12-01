@@ -29,6 +29,12 @@ def loader_bytes():
     return IMAGE.read_bytes()
 
 
+def is_current(read, item0):
+    """True when item 0 is already this version of the own loader (code, header and padding up to the
+    name table as item_image would write them)."""
+    return is_own(item0) and read(0, NAME_TABLE) == item_image(read, item0)[:NAME_TABLE]
+
+
 def item_image(read, item0):
     """New contents of item 0: our loader + the current name table, same size and list flag."""
     code = loader_bytes()

@@ -282,18 +282,22 @@ class Worker(QObject):
         if not self.install_own_loader:
             return
         items = c.items()
-        if not items or own_loader.is_own(items[0]):
+        if not items or own_loader.is_current(c.read, items[0]):
             return
         p = own_loader.plan_install(c.read, items)
-        orig = c.read(0, items[0].size)
-        if orig != c.read(0, items[0].size):
-            raise BackupError(tr('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.'))
-        kept = own_loader.save_original(orig)
-        snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de instalar el cargador propio'))
-        self.log.emit(tr('Instalando el cargador propio en lugar del EZLoader (copia del EZLoader en {path}; '
-                         'instantánea en {snap})…', path=kept, snap=snap))
+        if own_loader.is_own(items[0]):         # an older version of the own loader: just replace it
+            snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de actualizar el cargador propio'))
+            self.log.emit(tr('Actualizando el cargador propio (instantánea en {snap})…', snap=snap))
+        else:
+            orig = c.read(0, items[0].size)
+            if orig != c.read(0, items[0].size):
+                raise BackupError(tr('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.'))
+            kept = own_loader.save_original(orig)
+            snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de instalar el cargador propio'))
+            self.log.emit(tr('Instalando el cargador propio en lugar del EZLoader (copia del EZLoader en {path}; '
+                             'instantánea en {snap})…', path=kept, snap=snap))
         gaps.apply(c, p, progress=self._prog)
-        if not own_loader.is_own(c.items()[0]):
+        if not own_loader.is_current(c.read, c.items()[0]):
             raise FlashError(tr('El cargador propio no se ha verificado en la tarjeta.'))
         self.log.emit(tr('Cargador propio instalado y verificado.'))
 

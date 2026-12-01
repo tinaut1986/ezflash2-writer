@@ -231,5 +231,7 @@
   "El elemento 0 de la tarjeta es demasiado pequeño para el cargador propio.": "Item 0 of the card is too small for the own loader.",
   "Usar el cargador propio en la GBA": "Use the own loader on the GBA",
   "Cargador de la tarjeta": "Card loader",
-  "La próxima vez que se grabe algo en la tarjeta, el EZLoader se sustituye por el cargador de este proyecto, que no muestra los huecos libres. Ningún juego se mueve; antes se guarda una copia del EZLoader y una instantánea para poder volver a ponerlo.": "The next time anything is written to the card, the EZLoader is replaced by this project’s loader, which does not show free gaps. No game moves; a copy of the EZLoader and a snapshot are kept first so it can be put back."
+  "La próxima vez que se grabe algo en la tarjeta, el EZLoader se sustituye por el cargador de este proyecto, que no muestra los huecos libres. Ningún juego se mueve; antes se guarda una copia del EZLoader y una instantánea para poder volver a ponerlo.": "The next time anything is written to the card, the EZLoader is replaced by this project’s loader, which does not show free gaps. No game moves; a copy of the EZLoader and a snapshot are kept first so it can be put back.",
+  "antes de actualizar el cargador propio": "before updating the own loader",
+  "Actualizando el cargador propio (instantánea en {snap})…": "Updating the own loader (snapshot in {snap})…"
 }

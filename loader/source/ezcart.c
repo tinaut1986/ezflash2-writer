@@ -24,6 +24,8 @@ void ez_boot(u32 cart_offset, u32 save_offset_4k) {
     REG_IME = 0;
     REG_IE = 0;
     REG_DISPCNT = LCDC_OFF;
+    *(vu16 *)0x04000050 = 0;         // the menu's fade (BLDCNT/BLDY): a game that never sets them
+    *(vu16 *)0x04000054 = 0;         // would start with a dark screen
     ez_reg(EZ_MODE, 0xD200);
     ez_reg(EZ_SRAM_WINDOW, (u16)save_offset_4k);
     ez_reg(EZ_ROM_WINDOW, (u16)(cart_offset >> 15));

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, firmware, usbdev
+from . import __version__, contacts, firmware, usbdev
 from .backup import BackupError, backup, export_items
 from .cart import EZCart, MIB
 
@@ -96,12 +96,35 @@ class Worker(QObject):
                 return {'present': False, 'items': []}
             return {'present': True, 'items': c.items()}
 
+    def job_contacts(self, _):
+        return contacts.test()
+
+    def _precheck(self, c):
+        """Contact test on an open cart before a long read; raises BackupError if it fails."""
+        res = contacts.test(cart=c)
+        if not res['ok']:
+            raise BackupError('Comprobación de contactos antes de leer: ' + contacts.describe(res) +
+                              '\n\nNo se ha empezado la lectura.')
+        self.log.emit('Contactos comprobados: bien.')
+
     def job_backup(self, out_dir):
-        return backup(out_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel)
+        c = EZCart()
+        c.present = c.open()
+        try:
+            self._precheck(c)
+            return backup(out_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+        finally:
+            c.close()
 
     def job_export(self, arg):
         items, out_dir = arg
-        return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel)
+        c = EZCart()
+        c.present = c.open()
+        try:
+            self._precheck(c)
+            return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+        finally:
+            c.close()
 
 
 class MainWindow(QMainWindow):
@@ -175,9 +198,10 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.cart_detail)
         head.addLayout(cv, 1)
         self.scan_btn = QPushButton('Leer tarjeta', clicked=self.scan)
+        self.contacts_btn = QPushButton('Comprobar contactos', clicked=self.check_contacts)
         self.export_btn = QPushButton('Exportar seleccionados…', clicked=self.export)
         self.backup_btn = QPushButton('Copia de seguridad completa…', objectName='primary', clicked=self.do_backup)
-        for b in (self.scan_btn, self.export_btn, self.backup_btn):
+        for b in (self.contacts_btn, self.scan_btn, self.export_btn, self.backup_btn):
             head.addWidget(b)
         cl.addLayout(head)
         self.usage = QProgressBar(textVisible=False, maximum=CART_BYTES // 1024)
@@ -230,6 +254,7 @@ class MainWindow(QMainWindow):
     def update_buttons(self):
         ready = self.state == 'warm' and not self.busy
         self.scan_btn.setEnabled(ready)
+        self.contacts_btn.setEnabled(ready)
         self.backup_btn.setEnabled(ready)
         self.export_btn.setEnabled(ready and bool(self.table.selectionModel().selectedRows()))
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
@@ -294,6 +319,10 @@ class MainWindow(QMainWindow):
                                          f'{human(CART_BYTES)} · {human(CART_BYTES - used)} libres')
                 self.usage.setValue(used // 1024)
             self.append_log(f'Tarjeta leída: {len(self.items)} elementos.')
+        elif job == 'contacts':
+            msg = contacts.describe(result)
+            self.append_log(msg)
+            (QMessageBox.information if result['ok'] else QMessageBox.warning)(self, 'Contactos', msg)
         elif job == 'backup':
             self.append_log(f'Copia completa guardada en {result}')
             self.done_box('Copia de seguridad hecha', f'Las dos lecturas coinciden.\n\n{result}', result)
@@ -338,6 +367,10 @@ class MainWindow(QMainWindow):
     # --- actions -------------------------------------------------------------------------------
     def last_dir(self):
         return self.settings.value('last_dir', str(pathlib.Path.home() / 'Documents'))
+
+    def check_contacts(self):
+        if self.state == 'warm' and not self.busy:
+            self.start('contacts')
 
     def scan(self):
         if self.state == 'warm' and not self.busy:

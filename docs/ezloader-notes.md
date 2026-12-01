@@ -37,8 +37,13 @@ from the ROM while its window moves. Our loader has to do the same (IWRAM functi
   like power-on garbage, so the cart battery is probably flat.
 - `0x09E00000`, used by the EZLoader, is still unexplained (maybe the window register seen from the GBA side).
 
+## Launch, confirmed on hardware 2026-12-01
+
+Our loader (`loader/`, started from the EZLoader as a list item) boots FF6 Advance with: SRAM window
+`0x09C00000 = save offset (4 KiB)`, mode `0x09C40000 = 0xD200`, ROM window `0x09880000 = offset >> 15`,
+then BIOS SoftReset with `0x03007FFA = 0` - all from EWRAM. `0x09E00000` was not needed.
+
 ## Still to find
 
 - What `0x09E00000` takes exactly (bank number from the save offset?) and the SRAM size on this cart.
-- The launch routine itself (RAM copy) and how it resets (BIOS SoftReset vs jump).
 - Whether `0x03000044` / `0x03000048` are settings (save unit, something at `0x08080000`).

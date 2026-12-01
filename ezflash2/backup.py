@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import json
+import random
 import pathlib
 import re
 import zlib
@@ -28,7 +29,22 @@ def describe_diff(a, b, base=0):
     return f'({n} bloques de 64 bytes en {len(ranges)} zona(s): {shown}{more})'
 
 
-def backup(out_dir, size=32 * MIB, progress=None, cancelled=lambda: False, cart=None):
+def spot_check(cart, image, base=0, count=256, cancelled=lambda: False):
+    """Independent short reads at random places (each with its own address phase), compared with an
+    image read sequentially. Catches errors that repeat identically in every pass, such as a counter
+    that wraps. Returns the offsets that differ."""
+    rnd = random.Random()
+    offs = sorted({rnd.randrange(0, len(image) // 64) * 64 for _ in range(count)})
+    bad = []
+    for o in offs:
+        if cancelled():
+            raise BackupError('Cancelado.')
+        if cart.read(base + o, 64) != image[o:o + 64]:
+            bad.append(base + o)
+    return bad
+
+
+def backup(out_dir,size=32 * MIB, progress=None, cancelled=lambda: False, cart=None):
     """Back up `size` bytes of the cart into a new timestamped folder under out_dir.
 
     progress(done_bytes, total_bytes, phase) is called as data comes in. Returns the folder path.
@@ -51,14 +67,20 @@ def backup(out_dir, size=32 * MIB, progress=None, cancelled=lambda: False, cart=
                 if progress:
                     progress((n - 1) * size + len(buf), total, f'Lectura {n} de 2')
             passes.append(bytes(buf))
+        a, b = passes
+        if a != b:
+            raise BackupError('Las dos lecturas no coinciden ' + describe_diff(a, b) +
+                              '. No se ha guardado nada.\n\nSi se repite, limpia los contactos de la tarjeta '
+                              'con alcohol isopropílico y vuelve a intentarlo.')
+        if progress:
+            progress(total, total, 'Comprobando con lecturas sueltas')
+        bad = spot_check(c, a, cancelled=cancelled)
+        if bad:
+            raise BackupError(f'{len(bad)} lecturas sueltas no coinciden con la copia (primera en 0x{bad[0]:07X}). '
+                              'No se ha guardado nada.')
     finally:
         if own:
             c.close()
-    a, b = passes
-    if a != b:
-        raise BackupError('Las dos lecturas no coinciden ' + describe_diff(a, b) +
-                          '. No se ha guardado nada.\n\nSi se repite, limpia los contactos de la tarjeta '
-                          'con alcohol isopropílico y vuelve a intentarlo.')
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
     out = pathlib.Path(out_dir) / f'ezflash2-backup-{stamp}'
     out.mkdir(parents=True, exist_ok=False)
@@ -94,7 +116,11 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
                 raise BackupError(f'«{it.title}» no se ha leído igual las dos veces '
                                   + describe_diff(reads[0], reads[1], it.offset)
                                   + '.\n\nLimpia los contactos de la tarjeta y vuelve a intentarlo.')
-            name = re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
+            bad = spot_check(c, reads[0], base=it.offset, count=64, cancelled=cancelled)
+            if bad:
+                raise BackupError(f'«{it.title}»: {len(bad)} lecturas sueltas no coinciden '
+                                  f'(primera en 0x{bad[0]:07X}). No se ha guardado.')
+            name =re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
             path = pathlib.Path(out_dir) / name
             path.write_bytes(reads[0])
             saved.append(path)

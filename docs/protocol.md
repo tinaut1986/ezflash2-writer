@@ -77,6 +77,11 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 
 ## Confirmed on the owner's EZ-Flash II (2026-12-01)
 
+- **Sequential reads wrap every 128 KiB on the EZ-Flash II**: its address counter only increments A1-A16.
+  A 1 MiB read returns the first 128 KiB eight times. Every 128 KiB window needs its own `0x01` address
+  phase (`EZCart.read` does this). Retail carts count across the boundary, so a retail dump can look fine.
+  Two identical passes do not catch this; backups now also compare 256 independent 64-byte reads.
+
 - Detection + setup = Free EZ Tool's capture of EZClient (`ezcart.EZCart.open`): reply words 14-17 of the
   detect block are `1222 0022 1222 0022` when the cart is present.
 - The loader list: each item has a GBA header; size in 32 KiB blocks at `0xB8` (LE16), `0xBE` = `0xCE`

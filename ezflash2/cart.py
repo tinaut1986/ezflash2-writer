@@ -11,6 +11,7 @@ from .usbdev import Writer, EP_REPLY, MIB
 BLOCKS = json.load(open(pathlib.Path(__file__).resolve().parent / 'freezetool_blocks.json'))['blocks']
 PAGE = 32 * MIB
 BLOCK = 32 * 1024  # loader list unit
+WINDOW = 128 * 1024  # sequential reads wrap here (cart counter covers A1-A16 only)
 HEADER_LOGO = bytes.fromhex('24ffae51699aa2213d84820a84e409ad11248b98c0817f21a352be199309ce20')
 
 
@@ -117,7 +118,9 @@ class EZCart:
             page, inner = divmod(off, PAGE)
             if page != self.page:
                 self.select_page(page)
-            chunk = min(n, PAGE - inner, MIB)
+            # The EZ-Flash II address counter only increments A1-A16: a sequential read wraps at every
+            # 128 KiB boundary. Each 128 KiB window needs its own address phase.
+            chunk = min(n, WINDOW - inner % WINDOW)
             out += self.w.read(inner, chunk)
             off += chunk
             n -= chunk

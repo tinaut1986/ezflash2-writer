@@ -5,6 +5,7 @@ import pathlib
 
 from .addgame import NAME_TABLE, NAME_TABLE_END, password_table, AddGameError
 from .flash import ERASE, rewrite_block
+from .i18n import tr
 
 
 # --- snapshots -----------------------------------------------------------------------------------
@@ -18,7 +19,7 @@ def snapshot(cart, blocks, out_dir, label):
     for b in sorted(set(blocks)):
         a = cart.read(b * ERASE, ERASE)
         if a != cart.read(b * ERASE, ERASE):
-            raise AddGameError(f'El bloque 0x{b:X} no se lee igual dos veces; no se hace nada.')
+            raise AddGameError(tr('El bloque {block} no se lee igual dos veces; no se hace nada.', block=f'0x{b:X}'))
         name = f'block_{b:04X}.bin'
         (out / name).write_bytes(a)
         manifest['blocks'].append({'block': b, 'offset': b * ERASE, 'file': name})
@@ -81,7 +82,7 @@ def restore_snapshot(cart, folder, progress=None):
         data = (folder / e['file']).read_bytes()
         changed += rewrite_block(cart, e['block'], data)
         if progress:
-            progress(n + 1, total, f'Restaurando ({n + 1}/{total})')
+            progress(n + 1, total, tr('Restaurando'))
     return changed
 
 
@@ -90,7 +91,7 @@ def restore_snapshot(cart, folder, progress=None):
 def remove_plan(cart, items):
     """Return {block: (old, new)} for removing the last game, and a description."""
     if len(items) < 2:
-        raise AddGameError('No hay ningún juego que quitar.')
+        raise AddGameError(tr('No hay ningún juego que quitar.'))
     last, prev = items[-1], items[-2]
     idx = len(items) - 2                      # game number of the last item (the loader is not counted)
     table = cart.read(NAME_TABLE, NAME_TABLE_END - NAME_TABLE)
@@ -99,8 +100,8 @@ def remove_plan(cart, items):
         recs.append((pos, 2 + table[pos + 1]))
         pos += 2 + table[pos + 1]
     if len(recs) != len(items) - 1:
-        raise AddGameError(f'La tabla de nombres tiene {len(recs)} nombres y la lista {len(items) - 1} juegos: '
-                           'no la toco.')
+        raise AddGameError(tr('La tabla de nombres tiene {n} nombres y la lista {m} juegos.', n=len(recs),
+                              m=len(items) - 1))
     rpos, rlen = recs[-1]
     changes = {}                               # absolute offset -> new bytes
 
@@ -129,5 +130,5 @@ def remove_last(cart, items, progress=None):
         old, new = blocks[b]
         rewrite_block(cart, b, new, expect_old=old)
         if progress:
-            progress(n + 1, len(order), 'Regrabando bloques')
+            progress(n + 1, len(order), tr('Regrabando bloques'))
     return last

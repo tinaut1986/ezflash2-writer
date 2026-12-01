@@ -5,6 +5,7 @@ The 16 data lines are multiplexed with address lines A0-A15, so a bad pin also c
 Read-only.
 """
 from .cart import EZCart
+from .i18n import tr
 
 # Nintendo logo, GBA header 0x04-0x9F (156 bytes); same in every cart
 LOGO = bytes.fromhex(
@@ -55,19 +56,18 @@ def test(reads=8, cart=None):
 
 def describe(res):
     if res['ok']:
-        return 'Contactos bien: la cabecera se lee perfecta y estable.'
+        return tr('Contactos bien: la cabecera se lee perfecta y estable.')
     if res.get('bad_addr'):
         lines = ', '.join(f'A{a} (pin {p})' for a, p in res['bad_addr'])
-        return ('Falso contacto en una línea de dirección: ' + lines + '. Todo se lee desde otra posición. '
-                'Recoloca la tarjeta o limpia esos pines (el pin 1 es el del extremo con la muesca).')
+        return tr('Falso contacto en una línea de dirección: {lines}. Todo se lee desde otra posición. Recoloca la '
+                  'tarjeta o limpia esos pines (el pin 1 es el del extremo con la muesca).', lines=lines)
     if len(res['bad_lines']) >= 12 and min(r for _, _, r in res['bad_lines']) > 0.3:
-        return ('No llega nada coherente de la tarjeta (todas las líneas fallan al azar): falla la '
-                'alimentación o el control (pines 1-5 o 30-32), o la tarjeta no está bien metida. '
-                'Recolócala hasta el fondo.')
+        return tr('No llega nada coherente de la tarjeta (todas las líneas fallan al azar): falla la alimentación o '
+                  'el control (pines 1-5 o 30-32), o la tarjeta no está bien metida. Recolócala hasta el fondo.')
     if res['bad_lines']:
         lines = ', '.join(f'D{b} (pin {p}, {rate:.0%})' for b, p, rate in res['bad_lines'])
-        return ('Falso contacto en: ' + lines + '. Recoloca la tarjeta o limpia esos pines '
-                '(el pin 1 es el del extremo con la muesca de alimentación).')
+        return tr('Falso contacto en: {lines}. Recoloca la tarjeta o limpia esos pines (el pin 1 es el del extremo '
+                  'con la muesca de alimentación).', lines=lines)
     if not res['present']:
-        return 'La tarjeta no responde a la detección aunque la cabecera parezca bien: recolócala.'
-    return 'La cabecera cambia entre lecturas: recoloca la tarjeta.'
+        return tr('La tarjeta no responde a la detección aunque la cabecera parezca bien: recolócala.')
+    return tr('La cabecera cambia entre lecturas: recoloca la tarjeta.')

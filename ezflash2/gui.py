@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, contacts, firmware, usbdev
+from .i18n import tr
 from . import addgame, edit
 from .addgame import AddGameError
 from .backup import BackupError, backup, export_items
@@ -86,8 +87,8 @@ def item_color(index):
 def human_amount(done, total):
     """'12.30 MB de 32.00 MB' for byte counts, '3 de 152' for small counts (blocks, items)."""
     if total >= 64 * 1024:
-        return f'{human(done)} de {human(total)}'
-    return f'{done} de {total}'
+        return tr('{done} de {total}', done=human(done), total=human(total))
+    return tr('{done} de {total}', done=done, total=total)
 
 
 class UsageBar(QWidget):
@@ -107,8 +108,8 @@ class UsageBar(QWidget):
         self.parts = parts
         used = sum(s for _, s, _ in parts)
         free = self.total - used
-        self.setAccessibleName('Ocupación: ' + ', '.join(f'{n} {human(s)}' for n, s, _ in parts) +
-                               f', libre {human(free)}')
+        self.setAccessibleName(tr('Ocupación: {parts}, libre {free}',
+                                  parts=', '.join(f'{n} {human(s)}' for n, s, _ in parts), free=human(free)))
         self.update()
 
     MIN_PART = 6    # px: every part stays visible; exact sizes are in the tooltip and the table
@@ -152,7 +153,8 @@ class UsageBar(QWidget):
                 return
         used = sum(s for _, s, _ in self.parts)
         QToolTip.showText(e.globalPosition().toPoint(),
-                          f'Libre\n{human(self.total - used)} · {(self.total - used) * 100 / self.total:.1f} %', self)
+                          tr('Libre') + f'\n{human(self.total - used)} · {(self.total - used) * 100 / self.total:.1f} %',
+                          self)
 
 
 class Worker(QObject):
@@ -179,16 +181,16 @@ class Worker(QObject):
             self.failed.emit(job, str(e))
         except usb.core.USBTimeoutError:
             self.log.emit(traceback.format_exc())
-            self.failed.emit(job, 'El grabador ha dejado de responder. Desenchúfalo, espera unos segundos y vuelve '
-                                  'a enchufarlo. Si estabas escribiendo, comprueba la tarjeta y, si hace falta, '
-                                  'usa «Restaurar instantánea…».')
+            self.failed.emit(job, tr('El grabador ha dejado de responder. Desenchúfalo, espera unos segundos y vuelve '
+                                     'a enchufarlo. Si estabas escribiendo, comprueba la tarjeta y, si hace falta, '
+                                     'usa «Restaurar instantánea…».'))
         except usb.core.USBError as e:
             if getattr(e, 'errno', None) == 13 or 'Access denied' in str(e):
-                self.failed.emit(job, 'El grabador lo está usando otro programa (¿otra ventana de esta app?). '
-                                      'Ciérralo y vuelve a intentarlo.')
+                self.failed.emit(job, tr('El grabador lo está usando otro programa (¿otra ventana de esta app?). '
+                                         'Ciérralo y vuelve a intentarlo.'))
             else:
                 self.log.emit(traceback.format_exc())
-                self.failed.emit(job, f'Error de USB: {e}')
+                self.failed.emit(job, tr('Error de USB: {e}', e=e))
         except Exception as e:  # noqa: BLE001
             self.log.emit(traceback.format_exc())
             self.failed.emit(job, f'{type(e).__name__}: {e}')
@@ -204,7 +206,7 @@ class Worker(QObject):
         recs = firmware.load_stored()
         st = usbdev.ensure_warm(recs)
         if st == 'warm':
-            self.log.emit('Firmware cargado: el grabador aparece como 0548:1005.')
+            self.log.emit(tr('Firmware cargado: el grabador aparece como 0548:1005.'))
         return st
 
     def job_scan(self, _):
@@ -221,9 +223,9 @@ class Worker(QObject):
         """Contact test on an open cart before a long read; raises BackupError if it fails."""
         res = contacts.test(cart=c)
         if not res['ok']:
-            raise BackupError('Comprobación de contactos antes de leer: ' + contacts.describe(res) +
-                              '\n\nNo se ha empezado la lectura.')
-        self.log.emit('Contactos comprobados: bien.')
+            raise BackupError(tr('Comprobación de contactos antes de leer: {msg}\n\nNo se ha empezado la lectura.',
+                                 msg=contacts.describe(res)))
+        self.log.emit(tr('Contactos comprobados: bien.'))
 
     def job_backup(self, out_dir):
         c = EZCart()
@@ -249,7 +251,7 @@ class Worker(QObject):
         c.present = c.open()
         if not c.present:
             c.close()
-            raise BackupError('La tarjeta no responde como una EZ-Flash II.')
+            raise BackupError(tr('La tarjeta no responde como una EZ-Flash II.'))
         try:
             self._precheck(c)
         except Exception:
@@ -258,9 +260,9 @@ class Worker(QObject):
         return c
 
     def _full_backup(self, c, snap_dir):
-        self.log.emit('Copia completa antes del cambio (ajuste activado)…')
+        self.log.emit(tr('Copia completa antes del cambio (ajuste activado)…'))
         out = backup(snap_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
-        self.log.emit(f'Copia completa guardada en {out}')
+        self.log.emit(tr('Copia completa guardada en {path}', path=out))
 
     def job_add(self, arg):
         game, snap_dir, full = arg
@@ -270,8 +272,8 @@ class Worker(QObject):
                 self._full_backup(c, snap_dir)
             items = c.items()
             p = addgame.plan(c, game, items)
-            snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, f'antes de añadir {game.name}')
-            self.log.emit(f'Instantánea de {len(addgame.touched_blocks(p))} bloque(s) en {snap}')
+            snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, tr('antes de añadir {name}', name=game.name))
+            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(addgame.touched_blocks(p)), path=snap))
             addgame.append(c, game, items, progress=self._prog)
             return {'name': game.name, 'offset': p.start, 'snapshot': snap}
         finally:
@@ -285,7 +287,7 @@ class Worker(QObject):
                 self._full_backup(c, snap_dir)
             items = c.items()
             if not 1 <= index < len(items) or items[index].title != title:
-                raise BackupError('La lista de la tarjeta ha cambiado; vuelve a leerla.')
+                raise BackupError(tr('La lista de la tarjeta ha cambiado; vuelve a leerla.'))
             old_end = items[-1].offset + items[-1].size
             region_end = (old_end + ERASE - 1) // ERASE * ERASE
             # read everything that may move, twice, in 1 MiB pieces
@@ -294,23 +296,25 @@ class Worker(QObject):
                 buf = bytearray()
                 for off in range(0, region_end, MIB):
                     if self._cancel:
-                        raise BackupError('Cancelado. No se ha escrito nada.')
+                        raise BackupError(tr('Cancelado. No se ha escrito nada.'))
                     buf += c.read(off, min(MIB, region_end - off))
-                    self._prog((n - 1) * region_end + len(buf), 2 * region_end, f'Leyendo ({n}/2)')
+                    self._prog((n - 1) * region_end + len(buf), 2 * region_end, tr('Leyendo ({n}/2)', n=n))
                 if n == 1:
                     image = buf
                 elif buf != image:
-                    raise BackupError('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.')
+                    raise BackupError(tr('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.'))
             image = bytes(image)
             sram = c.read_sram()
             if sram != c.read_sram():
-                raise BackupError('La SRAM no se ha leído igual dos veces; no se ha escrito nada.')
+                raise BackupError(tr('La SRAM no se ha leído igual dos veces; no se ha escrito nada.'))
             res = remove.compose(image, items, index, addgame.password_table(c), sram)
             blocks = remove.changed_blocks(image, res.image)
-            snap = edit.snapshot_from_image(image, blocks, snap_dir, f'antes de quitar {title}',
+            snap = edit.snapshot_from_image(image, blocks, snap_dir, tr('antes de quitar {name}', name=title),
                                             sram if res.sram is not None else None)
-            self.log.emit(f'Instantánea de {len(blocks)} bloque(s)'
-                          f'{" y la SRAM" if res.sram is not None else ""} en {snap}')
+            if res.sram is not None:
+                self.log.emit(tr('Instantánea de {n} bloque(s) y la SRAM en {path}', n=len(blocks), path=snap))
+            else:
+                self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
             remove.apply(c, image, res, progress=self._prog)
             return {'title': title, 'snapshot': snap, 'blocks': len(blocks), 'sram': res.sram is not None}
         finally:
@@ -376,9 +380,9 @@ class MainWindow(QMainWindow):
         self.dev_detail.setWordWrap(True)
         txt.addWidget(self.dev_title)
         txt.addWidget(self.dev_detail)
-        self.fw_btn = QPushButton('Elegir firmware…', clicked=self.choose_firmware)
-        self.settings_btn = QPushButton('Ajustes…', clicked=self.open_settings)
-        self.zadig_btn = QPushButton('Abrir web de Zadig', clicked=lambda: QDesktopServices.openUrl(
+        self.fw_btn = QPushButton(tr('Elegir firmware…'), clicked=self.choose_firmware)
+        self.settings_btn = QPushButton(tr('Ajustes…'), clicked=self.open_settings)
+        self.zadig_btn = QPushButton(tr('Abrir web de Zadig'), clicked=lambda: QDesktopServices.openUrl(
             QUrl('https://zadig.akeo.ie/')))
         row.addWidget(self.dot)
         row.addLayout(txt, 1)
@@ -392,22 +396,22 @@ class MainWindow(QMainWindow):
         cart, cl = self._card()
         head = QHBoxLayout()
         cv = QVBoxLayout()
-        self.cart_title = QLabel('Tarjeta', objectName='title')
-        self.cart_detail = QLabel('Sin leer', objectName='muted')
+        self.cart_title = QLabel(tr('Tarjeta'), objectName='title')
+        self.cart_detail = QLabel(tr('Sin leer'), objectName='muted')
         cv.addWidget(self.cart_title)
         cv.addWidget(self.cart_detail)
         head.addLayout(cv, 1)
-        self.scan_btn = QPushButton('Leer tarjeta', clicked=self.scan)
-        self.contacts_btn = QPushButton('Comprobar contactos', clicked=self.check_contacts)
-        self.export_btn = QPushButton('Exportar seleccionados…', clicked=self.export)
-        self.backup_btn = QPushButton('Copia de seguridad completa…', objectName='primary', clicked=self.do_backup)
+        self.scan_btn = QPushButton(tr('Leer tarjeta'), clicked=self.scan)
+        self.contacts_btn = QPushButton(tr('Comprobar contactos'), clicked=self.check_contacts)
+        self.export_btn = QPushButton(tr('Exportar seleccionados…'), clicked=self.export)
+        self.backup_btn = QPushButton(tr('Copia de seguridad completa…'), objectName='primary', clicked=self.do_backup)
         for b in (self.contacts_btn, self.scan_btn, self.export_btn, self.backup_btn):
             head.addWidget(b)
         cl.addLayout(head)
         edit_row = QHBoxLayout()
-        self.add_btn = QPushButton('Añadir juego…', clicked=self.add_game)
-        self.remove_btn = QPushButton('Quitar seleccionado…', objectName='danger', clicked=self.remove_selected)
-        self.restore_btn = QPushButton('Restaurar instantánea…', clicked=self.restore)
+        self.add_btn = QPushButton(tr('Añadir juego…'), clicked=self.add_game)
+        self.remove_btn = QPushButton(tr('Quitar seleccionado…'), objectName='danger', clicked=self.remove_selected)
+        self.restore_btn = QPushButton(tr('Restaurar instantánea…'), clicked=self.restore)
         self.snap_label = QLabel('', objectName='muted')
         edit_row.addWidget(self.add_btn)
         edit_row.addWidget(self.remove_btn)
@@ -418,8 +422,8 @@ class MainWindow(QMainWindow):
         self.usage = UsageBar(CART_BYTES)
         cl.addWidget(self.usage)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(['Nombre en el menú', 'Título', 'Código', 'Tamaño', 'Posición',
-                                              'Cabecera'])
+        self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
+                                              tr('Posición'), tr('Cabecera')])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         for i in range(1, 6):
             self.table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
@@ -432,7 +436,7 @@ class MainWindow(QMainWindow):
 
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setMaximumBlockCount(2000)
-        self.log.setPlaceholderText('Registro')
+        self.log.setPlaceholderText(tr('Registro'))
         split = QSplitter(Qt.Vertical)
         split.addWidget(self.table)
         split.addWidget(self.log)
@@ -445,7 +449,7 @@ class MainWindow(QMainWindow):
         self.phase = QLabel('', objectName='muted')
         self.phase.setMinimumWidth(420)
         self.bar = QProgressBar(maximum=1000, textVisible=False)
-        self.cancel_btn = QPushButton('Cancelar', clicked=self.worker.cancel)
+        self.cancel_btn = QPushButton(tr('Cancelar'), clicked=self.worker.cancel)
         pr.addWidget(self.phase)
         pr.addWidget(self.bar, 1)
         pr.addWidget(self.cancel_btn)
@@ -453,8 +457,8 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
 
         self.setCentralWidget(root)
-        self.menuBar().addAction(QAction('Ajustes…', self, triggered=self.open_settings))
-        about = QAction('Acerca de', self, triggered=self.about)
+        self.menuBar().addAction(QAction(tr('Ajustes…'), self, triggered=self.open_settings))
+        about = QAction(tr('Acerca de'), self, triggered=self.about)
         self.menuBar().addAction(about)
         self.update_buttons()
 
@@ -477,7 +481,8 @@ class MainWindow(QMainWindow):
         self.remove_btn.setEnabled(ready and sel is not None and sel >= 1)
         self.restore_btn.setEnabled(ready)
         n = len(edit.list_snapshots(self.snap_dir()))
-        self.snap_label.setText(f'Instantáneas: {n} de {self.snap_keep()} como máximo · {self.snap_dir()}')
+        self.snap_label.setText(tr('Instantáneas: {n} de {keep} como máximo · {path}', n=n, keep=self.snap_keep(),
+                                   path=self.snap_dir()))
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
 
@@ -485,15 +490,16 @@ class MainWindow(QMainWindow):
         changed = st != self.state
         self.state = st
         title, detail, color = STATE_TEXT.get(st, (st, '', '#7a7f87'))
+        title, detail = tr(title), (tr(detail) if detail else '')
         self.dev_title.setText(title)
-        self.dev_detail.setText(detail or 'EZ-Writer (USTC / «EZ-Writer fujitsu») conectado.')
+        self.dev_detail.setText(detail or tr('EZ-Writer (USTC / «EZ-Writer fujitsu») conectado.'))
         self.dot.setStyleSheet(f'color: {color};')
         if changed:
-            self.append_log(f'Estado del grabador: {title}.')
+            self.append_log(tr('Estado del grabador: {state}.', state=title))
             if st != 'warm':
                 self.items = []
                 self.fill_table()
-                self.cart_detail.setText('Sin leer')
+                self.cart_detail.setText(tr('Sin leer'))
         self.update_buttons()
         if changed and st == 'warm':
             self.scan()
@@ -532,51 +538,54 @@ class MainWindow(QMainWindow):
             self.names = result.get('names', [])
             self.fill_table()
             if not result['present']:
-                self.cart_title.setText('Tarjeta')
-                self.cart_detail.setText('No responde como una EZ-Flash II. ¿Está bien insertada? '
-                                         'Si se lee mal, limpia los contactos con alcohol isopropílico.')
+                self.cart_title.setText(tr('Tarjeta'))
+                self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
+                                            'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
             else:
                 used = sum(it.size for it in self.items)
                 self.cart_title.setText('EZ-Flash II · 256 Mbit')
-                self.cart_detail.setText(f'{len(self.items)} elementos · {human(used)} usados de '
-                                         f'{human(CART_BYTES)} · {human(CART_BYTES - used)} libres')
-            self.append_log(f'Tarjeta leída: {len(self.items)} elementos.')
+                self.cart_detail.setText(tr('{n} elementos · {used} usados de {total} · {free} libres',
+                                            n=len(self.items), used=human(used), total=human(CART_BYTES),
+                                            free=human(CART_BYTES - used)))
+            self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
         elif job == 'contacts':
             msg = contacts.describe(result)
             self.append_log(msg)
-            (QMessageBox.information if result['ok'] else QMessageBox.warning)(self, 'Contactos', msg)
+            (QMessageBox.information if result['ok'] else QMessageBox.warning)(self, tr('Contactos'), msg)
         elif job == 'backup':
-            self.append_log(f'Copia completa guardada en {result}')
-            self.done_box('Copia de seguridad hecha', f'Las dos lecturas coinciden.\n\n{result}', result)
+            self.append_log(tr('Copia completa guardada en {path}', path=result))
+            self.done_box(tr('Copia de seguridad hecha'), tr('Las dos lecturas coinciden.') + f'\n\n{result}', result)
         elif job == 'export':
             for p in result:
-                self.append_log(f'Exportado {p}')
+                self.append_log(tr('Exportado {path}', path=p))
             if result:
-                self.done_box('Exportación hecha', '\n'.join(str(p) for p in result), result[0].parent)
+                self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
         if job in ('add', 'remove'):          # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
-                self.append_log(f'Borradas {len(gone)} instantánea(s) antiguas (se conservan las '
-                                f'{self.snap_keep()} últimas).')
+                self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
+                                   n=len(gone), keep=self.snap_keep()))
         if job == 'add':
-            self.append_log(f'«{result["name"]}» añadido en 0x{result["offset"]:07X} y verificado.')
-            QMessageBox.information(self, 'Juego añadido',
-                                    f'«{result["name"]}» está grabado, verificado y enlazado en la lista.\n\n'
-                                    f'Instantánea previa: {result["snapshot"]}')
+            self.append_log(tr('«{name}» añadido en {offset} y verificado.', name=result['name'],
+                               offset=f'0x{result["offset"]:07X}'))
+            QMessageBox.information(self, tr('Juego añadido'),
+                                    tr('«{name}» está grabado, verificado y enlazado en la lista.', name=result['name'])
+                                    + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
         elif job == 'remove':
-            extra = ' y las partidas de los juegos siguientes se han desplazado' if result['sram'] else ''
-            self.append_log(f'«{result["title"]}» quitado ({result["blocks"]} bloques regrabados{extra}).')
-            QMessageBox.information(self, 'Juego quitado',
-                                    f'«{result["title"]}» ya no está en la lista{extra}. Todo verificado.\n\n'
-                                    f'Instantánea previa: {result["snapshot"]}')
+            extra = (' ' + tr('Las partidas de los juegos siguientes se han desplazado.')) if result['sram'] else ''
+            self.append_log(tr('«{name}» quitado ({n} bloques regrabados).', name=result['title'],
+                               n=result['blocks']) + extra)
+            QMessageBox.information(self, tr('Juego quitado'),
+                                    tr('«{name}» ya no está en la lista. Todo verificado.', name=result['title'])
+                                    + extra + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
         elif job == 'restore':
-            self.append_log(f'Instantánea restaurada ({result["changed"]} bloque(s) regrabados).')
-            QMessageBox.information(self, 'Instantánea restaurada',
-                                    f'La tarjeta vuelve a estar como en\n{result["folder"]}')
+            self.append_log(tr('Instantánea restaurada ({n} bloque(s) regrabados).', n=result['changed']))
+            QMessageBox.information(self, tr('Instantánea restaurada'),
+                                    tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}')
             self.scan()
             return
         self.update_buttons()
@@ -584,14 +593,14 @@ class MainWindow(QMainWindow):
     def on_failed(self, job, msg):
         self.busy = False
         self.set_progress_visible(False)
-        self.append_log(f'Error ({job}): {msg}')
+        self.append_log(tr('Error ({job}): {msg}', job=job, msg=msg))
         if job not in ('state',):
-            QMessageBox.warning(self, 'No se pudo completar', msg)
+            QMessageBox.warning(self, tr('No se pudo completar'), msg)
         self.update_buttons()
 
     def done_box(self, title, text, folder):
         box = QMessageBox(QMessageBox.Information, title, text, parent=self)
-        open_btn = box.addButton('Abrir carpeta', QMessageBox.AcceptRole)
+        open_btn = box.addButton(tr('Abrir carpeta'), QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Close)
         box.exec()
         if box.clickedButton() is open_btn:
@@ -600,9 +609,9 @@ class MainWindow(QMainWindow):
     def fill_table(self):
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
-            menu = '(cargador)' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else '')
-            cells = [menu, it.title or '(sin título)', it.code, human(it.size), f'0x{it.offset:07X}',
-                     'OK' if it.header_ok else 'Dañada']
+            menu = tr('(cargador)') if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else '')
+            cells = [menu, it.title or tr('(sin título)'), it.code, human(it.size), f'0x{it.offset:07X}',
+                     tr('OK') if it.header_ok else tr('Dañada')]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if c >= 2:
@@ -613,7 +622,7 @@ class MainWindow(QMainWindow):
             self.table.item(r, 0).setIcon(self.swatch(item_color(r)))
         parts = []
         for r, it in enumerate(self.items):
-            name = '(cargador) EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
+            name = tr('(cargador)') + ' EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
             parts.append((name, it.size, item_color(r)))
         self.usage.set_parts(parts)
 
@@ -642,16 +651,16 @@ class MainWindow(QMainWindow):
             self.start('scan')
 
     def do_backup(self):
-        d = QFileDialog.getExistingDirectory(self, 'Carpeta para la copia de seguridad', self.last_dir())
+        d = QFileDialog.getExistingDirectory(self, tr('Carpeta para la copia de seguridad'), self.last_dir())
         if d:
             self.settings.setValue('last_dir', d)
-            self.append_log('Copia completa: 32 MB, dos lecturas comparadas (unos 6 minutos)…')
+            self.append_log(tr('Copia completa: 32 MB, dos lecturas comparadas (unos 6 minutos)…'))
             self.start('backup', d, progress=True)
 
     def export(self):
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
         items = [self.items[r] for r in rows]
-        d = QFileDialog.getExistingDirectory(self, 'Carpeta para los juegos exportados', self.last_dir())
+        d = QFileDialog.getExistingDirectory(self, tr('Carpeta para los juegos exportados'), self.last_dir())
         if d and items:
             self.settings.setValue('last_dir', d)
             self.start('export', (items, d), progress=True)
@@ -660,8 +669,11 @@ class MainWindow(QMainWindow):
         return settings_dialog.get(self.settings, 'snap_keep')
 
     def open_settings(self):
-        if SettingsDialog(self, self.settings).exec():
-            self.append_log('Ajustes guardados.')
+        dlg = SettingsDialog(self, self.settings)
+        if dlg.exec():
+            self.append_log(tr('Ajustes guardados.'))
+            if dlg.language_changed:
+                QMessageBox.information(self, tr('Idioma'), tr('El idioma cambiará la próxima vez que abras la app.'))
             self.update_buttons()
 
     def snap_dir(self):
@@ -671,8 +683,9 @@ class MainWindow(QMainWindow):
         return settings_dialog.get(self.settings, 'full_backup_before_edit')
 
     def add_game(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Juego de GBA para añadir', self.last_dir(),
-                                              'ROM de GBA (*.gba *.agb *.bin);;Todos los archivos (*)')
+        path, _ = QFileDialog.getOpenFileName(self, tr('Juego de GBA para añadir'), self.last_dir(),
+                                              tr('ROM de GBA') + ' (*.gba *.agb *.bin);;' + tr('Todos los archivos')
+                                              + ' (*)')
         if not path:
             return
         self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
@@ -680,26 +693,28 @@ class MainWindow(QMainWindow):
             rom = pathlib.Path(path).read_bytes()
             game = addgame.prepare(rom, '')
         except (OSError, AddGameError) as e:
-            QMessageBox.warning(self, 'No se puede añadir', str(e))
+            QMessageBox.warning(self, tr('No se puede añadir'), str(e))
             return
         default = game.title.title() if game.title else pathlib.Path(path).stem
-        name, ok = QInputDialog.getText(self, 'Nombre en el menú',
-                                        'Nombre que verás en el menú (letras sin acentos, máx. 30):',
+        name, ok = QInputDialog.getText(self, tr('Nombre en el menú'),
+                                        tr('Nombre que verás en el menú (letras sin acentos, máx. 30):'),
                                         text=default[:30])
         if not ok:
             return
         game = addgame.prepare(rom, name)
         used = sum(it.size for it in self.items)
         if used + len(game.image) > CART_BYTES:
-            QMessageBox.warning(self, 'No cabe', f'Necesita {human(len(game.image))} y quedan '
-                                                 f'{human(CART_BYTES - used)}.')
+            QMessageBox.warning(self, tr('No cabe'), tr('Necesita {need} y quedan {free}.', need=human(len(game.image)),
+                                                        free=human(CART_BYTES - used)))
             return
-        msg = (f'Se añadirá al final de la lista:\n\n'
-               f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · partida: {game.save}\n\n'
-               f'Antes se guarda una instantánea de los bloques que se tocan en\n{self.snap_dir()}\n\n¿Grabar?')
-        if QMessageBox.question(self, 'Añadir juego', msg) == QMessageBox.Yes:
+        msg = (tr('Se añadirá al final de la lista:') + '\n\n'
+               + f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · '
+               + tr('partida: {save}', save=tr(game.save)) + '\n\n'
+               + tr('Antes se guarda una instantánea de los bloques que se tocan en') + f'\n{self.snap_dir()}\n\n'
+               + tr('¿Grabar?'))
+        if QMessageBox.question(self, tr('Añadir juego'), msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
-            self.append_log(f'Añadiendo «{game.name}» ({human(len(game.image))})…')
+            self.append_log(tr('Añadiendo «{name}» ({size})…', name=game.name, size=human(len(game.image))))
             self.start('add', (game, self.snap_dir(), self.full_backup()), progress=True)
 
     def selected_row(self):
@@ -715,56 +730,57 @@ class MainWindow(QMainWindow):
         moved = self.items[r + 1:]
         moved_mb = sum(x.size for x in moved)
         if moved:
-            detail = (f'Los {len(moved)} juego(s) que van detrás ({human(moved_mb)}) se moverán hacia delante para '
-                      'tapar el hueco, y sus partidas se desplazarán en la SRAM. Puede tardar varios minutos.')
+            detail = tr('Los {n} juego(s) que van detrás ({size}) se moverán hacia delante para tapar el hueco, y sus '
+                        'partidas se desplazarán en la SRAM. Puede tardar varios minutos.', n=len(moved),
+                        size=human(moved_mb))
         else:
-            detail = 'Es el último de la lista: solo se actualiza la lista.'
-        msg = (f'Se quitará de la tarjeta:\n\n  {name}  ({it.title} {it.code}, {human(it.size)})\n\n{detail}\n\n'
-               'Antes se guarda una instantánea de todo lo que cambia (y de la SRAM) en\n'
-               f'{self.snap_dir()}\ny cada bloque se verifica. No desenchufes nada mientras tanto. ¿Quitar?')
-        if QMessageBox.question(self, 'Quitar juego', msg) == QMessageBox.Yes:
+            detail = tr('Es el último de la lista: solo se actualiza la lista.')
+        msg = (tr('Se quitará de la tarjeta:') + f'\n\n  {name}  ({it.title} {it.code}, {human(it.size)})\n\n{detail}\n\n'
+               + tr('Antes se guarda una instantánea de todo lo que cambia (y de la SRAM) en') + f'\n{self.snap_dir()}\n'
+               + tr('y cada bloque se verifica. No desenchufes nada mientras tanto. ¿Quitar?'))
+        if QMessageBox.question(self, tr('Quitar juego'), msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
-            self.append_log(f'Quitando «{name}»…')
+            self.append_log(tr('Quitando «{name}»…', name=name))
             self.start('remove', (r, it.title, self.snap_dir(), self.full_backup()), progress=True)
 
     def restore(self):
-        d = QFileDialog.getExistingDirectory(self, 'Instantánea a restaurar', self.snap_dir())
+        d = QFileDialog.getExistingDirectory(self, tr('Instantánea a restaurar'), self.snap_dir())
         if not d:
             return
         try:
             label, nblocks, has_sram = edit.describe_snapshot(d)
         except (OSError, ValueError, KeyError):
-            QMessageBox.warning(self, 'Restaurar', 'Esa carpeta no es una instantánea de esta app.')
+            QMessageBox.warning(self, tr('Restaurar'), tr('Esa carpeta no es una instantánea de esta app.'))
             return
-        msg = (f'Se restaurará la instantánea\n{d}\n({label}: {nblocks} bloque(s)'
-               f'{" y la SRAM" if has_sram else ""}).\n\nLos bloques que difieran se borran y se regraban. ¿Seguir?')
-        if QMessageBox.question(self, 'Restaurar instantánea', msg) == QMessageBox.Yes:
-            self.append_log(f'Restaurando {d}…')
+        what = tr('{n} bloque(s) y la SRAM', n=nblocks) if has_sram else tr('{n} bloque(s)', n=nblocks)
+        msg = (tr('Se restaurará la instantánea') + f'\n{d}\n({label}: {what}).\n\n'
+               + tr('Los bloques que difieran se borran y se regraban. ¿Seguir?'))
+        if QMessageBox.question(self, tr('Restaurar instantánea'), msg) == QMessageBox.Yes:
+            self.append_log(tr('Restaurando {path}…', path=d))
             self.start('restore', d, progress=True)
 
     def choose_firmware(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, 'ZIP de EZClient o ezwinit.sys', str(pathlib.Path.home() / 'Downloads'),
-            'EZClient (*.zip ezwinit.sys);;Todos los archivos (*)')
+            self, tr('ZIP de EZClient o ezwinit.sys'), str(pathlib.Path.home() / 'Downloads'),
+            'EZClient (*.zip ezwinit.sys);;' + tr('Todos los archivos') + ' (*)')
         if not path:
             return
         try:
             recs = firmware.extract(path)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, 'Firmware no encontrado', str(e))
+            QMessageBox.warning(self, tr('Firmware no encontrado'), str(e))
             return
         firmware.save(recs)
-        self.append_log(f'Firmware extraído ({sum(len(d) for _, d in recs)} bytes) y guardado en '
-                        f'{firmware.stored_path()}')
+        self.append_log(tr('Firmware extraído ({n} bytes) y guardado en {path}', n=sum(len(d) for _, d in recs),
+                           path=firmware.stored_path()))
         self.state = None
         self.poll_state()
 
     def about(self):
-        QMessageBox.about(self, 'Acerca de', (
+        QMessageBox.about(self, tr('Acerca de'), (
             f'<b>EZ-Flash II Writer {__version__}</b><br>'
-            'Sustituto moderno de EZClient para el grabador USB de la EZ-Flash II.<br><br>'
-            'Protocolo reconstruido del firmware y de EZClient; secuencia de detección de '
-            'Free EZ Tool (GPLv2).<br>Esta versión solo lee: no borra ni graba la tarjeta.'))
+            + tr('Sustituto moderno de EZClient para el grabador USB de la EZ-Flash II.') + '<br><br>'
+            + tr('Protocolo reconstruido del firmware y de EZClient; secuencia de detección de Free EZ Tool (GPLv2).')))
 
     def closeEvent(self, e):
         self.poll.stop()
@@ -789,6 +805,8 @@ def dark_palette(app):
 
 
 def main():
+    from .i18n import set_language
+    set_language(settings_dialog.get(QSettings('EZFlash2Writer', 'app'), 'language'))
     app = QApplication(sys.argv)
     app.setApplicationName('EZ-Flash II Writer')
     dark_palette(app)

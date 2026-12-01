@@ -6,6 +6,7 @@ import time
 
 from .cart import BLOCKS
 from .usbdev import EP_REPLY, EP_DATA_OUT
+from .i18n import tr
 
 ERASE = 0x20000     # 128 KiB erase block
 CHUNK = 0x8000      # 32 KiB program unit used by EZClient
@@ -54,7 +55,8 @@ class Flasher:
             time.sleep(0.1)
             if self._r16(hw) == 0xFFFF and self._r16(hw + 1) == 0xFFFF:
                 return time.time() - t
-        raise FlashError(f'El borrado del bloque 0x{block:X} no terminó en {timeout:.0f} s.')
+        raise FlashError(tr('El borrado del bloque {block} no terminó en {s} s.', block=f'0x{block:X}',
+                             s=f'{timeout:.0f}'))
 
     def program(self, off, data):
         """Program data (multiple of 64 bytes) at byte offset off (64-byte aligned), firmware mode 0x66."""
@@ -83,14 +85,14 @@ def rewrite_block(cart, block, new, expect_old=None):
     f.read_mode()
     old = cart.read(off, ERASE)
     if expect_old is not None and old != expect_old:
-        raise FlashError(f'El bloque 0x{block:X} no tiene el contenido esperado; no se toca.')
+        raise FlashError(tr('El bloque {block} no tiene el contenido esperado; no se toca.', block=f'0x{block:X}'))
     if old == new:
         return 0
     f.write_mode()
     f.erase_block(block)
     f.read_mode()
     if cart.read(off, ERASE) != b'\xff' * ERASE:
-        raise FlashError(f'El bloque 0x{block:X} no ha quedado vacío tras borrarlo.')
+        raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo.', block=f'0x{block:X}'))
     f.write_mode()
     for o in range(0, ERASE, CHUNK):
         part = new[o:o + CHUNK]
@@ -98,7 +100,8 @@ def rewrite_block(cart, block, new, expect_old=None):
             f.program(off + o, part)
     f.read_mode()
     if cart.read(off, ERASE) != new:
-        raise FlashError(f'El bloque 0x{block:X} no coincide tras regrabarlo. Restaura desde la copia de seguridad.')
+        raise FlashError(tr('El bloque {block} no coincide tras regrabarlo. Restaura desde la copia de seguridad.',
+                             block=f'0x{block:X}'))
     return 1
 
 

@@ -8,8 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, firmware
-
-LANGUAGES = [('es', 'Español'), ('en', 'English (próximamente)')]
+from .i18n import LANGUAGES, tr
 DEFAULTS = {
     'language': 'es',
     'snap_keep': 10,
@@ -53,18 +52,19 @@ class SettingsDialog(QDialog):
     def __init__(self, parent, settings: QSettings):
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle('Ajustes')
+        self.language_changed = False
+        self.setWindowTitle(tr('Ajustes'))
         self.setModal(True)
         self.setMinimumWidth(560)
         tabs = QTabWidget()
-        tabs.addTab(self._general(), 'General')
-        tabs.addTab(self._safety(), 'Seguridad')
-        tabs.addTab(self._updates(), 'Actualizaciones')
-        tabs.addTab(self._advanced(), 'Avanzado')
+        tabs.addTab(self._general(), tr('General'))
+        tabs.addTab(self._safety(), tr('Seguridad'))
+        tabs.addTab(self._updates(), tr('Actualizaciones'))
+        tabs.addTab(self._advanced(), tr('Avanzado'))
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Save).setText('Guardar')
+        buttons.button(QDialogButtonBox.Save).setText(tr('Guardar'))
         buttons.button(QDialogButtonBox.Save).setObjectName('primary')
-        buttons.button(QDialogButtonBox.Cancel).setText('Cancelar')
+        buttons.button(QDialogButtonBox.Cancel).setText(tr('Cancelar'))
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
@@ -79,89 +79,89 @@ class SettingsDialog(QDialog):
         self.lang = QComboBox()
         for code, name in LANGUAGES:
             self.lang.addItem(name, code)
-        self.lang.model().item(1).setEnabled(False)          # English: not translated yet
         self.lang.setCurrentIndex(max(0, self.lang.findData(get(self.settings, 'language'))))
-        f.addRow('Idioma', self.lang)
+        f.addRow(tr('Idioma'), self.lang)
 
         row = QHBoxLayout()
         self.snap_dir = QLineEdit(get(self.settings, 'snap_dir'))
-        browse = QPushButton('Elegir…', clicked=self._pick_snap_dir)
+        browse = QPushButton(tr('Elegir…'), clicked=self._pick_snap_dir)
         row.addWidget(self.snap_dir, 1)
         row.addWidget(browse)
-        f.addRow('Carpeta de instantáneas', row)
+        f.addRow(tr('Carpeta de instantáneas'), row)
         self.snap_keep = QSpinBox(minimum=1, maximum=1000, value=get(self.settings, 'snap_keep'))
-        f.addRow('Instantáneas a conservar', self.snap_keep)
-        f.addRow('', _hint('Antes de cada cambio se guarda una instantánea de lo que se va a tocar. Tras cada '
-                           'cambio que sale bien se borran las más antiguas; si algo falla, no se borra nada.'))
+        f.addRow(tr('Instantáneas a conservar'), self.snap_keep)
+        f.addRow('', _hint(tr('Antes de cada cambio se guarda una instantánea de lo que se va a tocar. Tras cada '
+                              'cambio que sale bien se borran las más antiguas; si algo falla, no se borra nada.')))
         return w
 
     def _safety(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        self.full_backup = QCheckBox('Hacer una copia completa (flash y partidas) antes de cada cambio')
+        self.full_backup = QCheckBox(tr('Hacer una copia completa (flash y partidas) antes de cada cambio'))
         self.full_backup.setChecked(get(self.settings, 'full_backup_before_edit'))
         v.addWidget(self.full_backup)
-        v.addWidget(_hint('Además de la instantánea, guarda los 32 MB de la tarjeta y la SRAM en la carpeta de '
-                          'instantáneas antes de añadir o quitar juegos. Tarda unos 6 minutos más.'))
+        v.addWidget(_hint(tr('Además de la instantánea, guarda los 32 MB de la tarjeta y la SRAM en la carpeta de '
+                             'instantáneas antes de añadir o quitar juegos. Tarda unos 6 minutos más.')))
         v.addSpacing(12)
-        always = QCheckBox('Comprobar los contactos antes de cada lectura o escritura')
+        always = QCheckBox(tr('Comprobar los contactos antes de cada lectura o escritura'))
         always.setChecked(True)
         always.setEnabled(False)
         v.addWidget(always)
-        v.addWidget(_hint('Siempre activo: con un falso contacto, la tarjeta se lee o se escribe desde otra '
-                          'posición.'))
+        v.addWidget(_hint(tr('Siempre activo: con un falso contacto, la tarjeta se lee o se escribe desde otra '
+                             'posición.')))
         v.addStretch(1)
         return w
 
     def _updates(self):
         w = QWidget()
         f = QFormLayout(w)
-        f.addRow('Versión instalada', QLabel(__version__))
-        self.check_updates = QCheckBox('Buscar actualizaciones al iniciar')
+        f.addRow(tr('Versión instalada'), QLabel(__version__))
+        self.check_updates = QCheckBox(tr('Buscar actualizaciones al iniciar'))
         self.check_updates.setChecked(get(self.settings, 'check_updates'))
         self.check_updates.setEnabled(False)
         f.addRow('', self.check_updates)
-        now = QPushButton('Buscar ahora')
+        now = QPushButton(tr('Buscar ahora'))
         now.setEnabled(False)
         f.addRow('', _left(now))
-        f.addRow('', _hint('El actualizador llegará en una versión futura.'))
+        f.addRow('', _hint(tr('El actualizador llegará en una versión futura.')))
         return w
 
     def _advanced(self):
         w = QWidget()
         f = QFormLayout(w)
         recs = firmware.load_stored()
-        where = str(firmware.stored_path()) if firmware.stored_path().is_file() else 'copia del proyecto (fw/)'
-        self.fw_label = QLabel(f'{sum(len(d) for _, d in recs)} bytes · {where}' if recs else 'No hay firmware')
+        where = str(firmware.stored_path()) if firmware.stored_path().is_file() else tr('copia del proyecto (fw/)')
+        self.fw_label = QLabel(f'{sum(len(d) for _, d in recs)} bytes · {where}' if recs else tr('No hay firmware'))
         self.fw_label.setWordWrap(True)
-        f.addRow('Firmware del grabador', self.fw_label)
-        again = QPushButton('Extraer de otro ZIP o ezwinit.sys…', clicked=self._reload_firmware)
+        f.addRow(tr('Firmware del grabador'), self.fw_label)
+        again = QPushButton(tr('Extraer de otro ZIP o ezwinit.sys…'), clicked=self._reload_firmware)
         f.addRow('', _left(again))
-        f.addRow('', _hint('El firmware no viene con la app: se saca de tu copia del paquete original de EZClient '
-                           'y se carga en el grabador cada vez que se enchufa.'))
+        f.addRow('', _hint(tr('El firmware no viene con la app: se saca de tu copia del paquete original de EZClient '
+                              'y se carga en el grabador cada vez que se enchufa.')))
         return w
 
     # --- actions ---------------------------------------------------------------------------------
     def _pick_snap_dir(self):
-        d = QFileDialog.getExistingDirectory(self, 'Carpeta de instantáneas', self.snap_dir.text())
+        d = QFileDialog.getExistingDirectory(self, tr('Carpeta de instantáneas'), self.snap_dir.text())
         if d:
             self.snap_dir.setText(d)
 
     def _reload_firmware(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'ZIP de EZClient o ezwinit.sys',
+        path, _ = QFileDialog.getOpenFileName(self, tr('ZIP de EZClient o ezwinit.sys'),
                                               str(pathlib.Path.home() / 'Downloads'),
-                                              'EZClient (*.zip ezwinit.sys);;Todos los archivos (*)')
+                                              'EZClient (*.zip ezwinit.sys);;' + tr('Todos los archivos') + ' (*)')
         if not path:
             return
         try:
             recs = firmware.extract(path)
         except Exception as e:  # noqa: BLE001
-            self.fw_label.setText(f'No se pudo extraer: {e}')
+            self.fw_label.setText(tr('No se pudo extraer: {e}', e=e))
             return
         firmware.save(recs)
         self.fw_label.setText(f'{sum(len(d) for _, d in recs)} bytes · {firmware.stored_path()}')
 
     def save(self):
+        self.language_changed = self.lang.currentData() != get(self.settings, 'language')
         self.settings.setValue('language', self.lang.currentData())
         self.settings.setValue('snap_dir', self.snap_dir.text().strip() or default_snap_dir())
         self.settings.setValue('snap_keep', self.snap_keep.value())

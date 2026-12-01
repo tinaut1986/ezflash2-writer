@@ -8,6 +8,7 @@ import re
 import zlib
 
 from .cart import EZCart, items_from_image, MIB
+from .i18n import tr
 
 
 class BackupError(Exception):
@@ -25,8 +26,8 @@ def describe_diff(a, b, base=0):
                 ranges.append([i, i + 64])
     n = sum((e - s) // 64 for s, e in ranges)
     shown = ', '.join(f'0x{base + s:07X}-0x{base + e - 1:07X}' for s, e in ranges[:4])
-    more = f' y {len(ranges) - 4} zonas más' if len(ranges) > 4 else ''
-    return f'({n} bloques de 64 bytes en {len(ranges)} zona(s): {shown}{more})'
+    more = tr(' y {n} zonas más', n=len(ranges) - 4) if len(ranges) > 4 else ''
+    return tr('({n} bloques de 64 bytes en {z} zona(s): {shown}{more})', n=n, z=len(ranges), shown=shown, more=more)
 
 
 def spot_check(cart, image, base=0, count=256, cancelled=lambda: False):
@@ -38,7 +39,7 @@ def spot_check(cart, image, base=0, count=256, cancelled=lambda: False):
     bad = []
     for o in offs:
         if cancelled():
-            raise BackupError('Cancelado.')
+            raise BackupError(tr('Cancelado.'))
         if cart.read(base + o, 64) != image[o:o + 64]:
             bad.append(base + o)
     return bad
@@ -57,32 +58,32 @@ def backup(out_dir,size=32 * MIB, progress=None, cancelled=lambda: False, cart=N
         c.present = c.open()
     try:
         if not c.present:
-            raise BackupError('La tarjeta no responde como una EZ-Flash II.')
+            raise BackupError(tr('La tarjeta no responde como una EZ-Flash II.'))
         for n in (1, 2):
             buf = bytearray()
             for off in range(0, size, MIB):
                 if cancelled():
-                    raise BackupError('Cancelado.')
+                    raise BackupError(tr('Cancelado.'))
                 buf += c.read(off, MIB)
                 if progress:
-                    progress((n - 1) * size + len(buf), total, f'Lectura {n} de 2')
+                    progress((n - 1) * size + len(buf), total, tr('Lectura {n} de 2', n=n))
             passes.append(bytes(buf))
         a, b = passes
         if a != b:
-            raise BackupError('Las dos lecturas no coinciden ' + describe_diff(a, b) +
-                              '. No se ha guardado nada.\n\nSi se repite, limpia los contactos de la tarjeta '
-                              'con alcohol isopropílico y vuelve a intentarlo.')
+            raise BackupError(tr('Las dos lecturas no coinciden {diff}. No se ha guardado nada.\n\nSi se repite, '
+                                 'limpia los contactos de la tarjeta con alcohol isopropílico y vuelve a intentarlo.',
+                                 diff=describe_diff(a, b)))
         if progress:
-            progress(total, total, 'Comprobando con lecturas sueltas')
+            progress(total, total, tr('Comprobando con lecturas sueltas'))
         bad = spot_check(c, a, cancelled=cancelled)
         if bad:
-            raise BackupError(f'{len(bad)} lecturas sueltas no coinciden con la copia (primera en 0x{bad[0]:07X}). '
-                              'No se ha guardado nada.')
+            raise BackupError(tr('{n} lecturas sueltas no coinciden con la copia (primera en {first}). '
+                                 'No se ha guardado nada.', n=len(bad), first=f'0x{bad[0]:07X}'))
         if progress:
-            progress(total, total, 'Leyendo partidas (SRAM)')
+            progress(total, total, tr('Leyendo partidas (SRAM)'))
         sram = c.read_sram()
         if sram != c.read_sram():
-            raise BackupError('La SRAM (partidas) no se ha leído igual dos veces. No se ha guardado nada.')
+            raise BackupError(tr('La SRAM (partidas) no se ha leído igual dos veces. No se ha guardado nada.'))
     finally:
         if own:
             c.close()
@@ -111,7 +112,7 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
                 buf = bytearray()
                 for off in range(it.offset, it.offset + it.size, MIB):
                     if cancelled():
-                        raise BackupError('Cancelado.')
+                        raise BackupError(tr('Cancelado.'))
                     chunk = c.read(off, min(MIB, it.offset + it.size - off))
                     buf += chunk
                     done += len(chunk)
@@ -119,13 +120,13 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
                         progress(done, total, f'{it.title} ({n}/2)')
                 reads.append(bytes(buf))
             if reads[0] != reads[1]:
-                raise BackupError(f'«{it.title}» no se ha leído igual las dos veces '
-                                  + describe_diff(reads[0], reads[1], it.offset)
-                                  + '.\n\nLimpia los contactos de la tarjeta y vuelve a intentarlo.')
+                raise BackupError(tr('«{name}» no se ha leído igual las dos veces {diff}.\n\nLimpia los contactos de '
+                                     'la tarjeta y vuelve a intentarlo.', name=it.title,
+                                     diff=describe_diff(reads[0], reads[1], it.offset)))
             bad = spot_check(c, reads[0], base=it.offset, count=64, cancelled=cancelled)
             if bad:
-                raise BackupError(f'«{it.title}»: {len(bad)} lecturas sueltas no coinciden '
-                                  f'(primera en 0x{bad[0]:07X}). No se ha guardado.')
+                raise BackupError(tr('«{name}»: {n} lecturas sueltas no coinciden (primera en {first}). '
+                                     'No se ha guardado.', name=it.title, n=len(bad), first=f'0x{bad[0]:07X}'))
             name =re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
             path = pathlib.Path(out_dir) / name
             path.write_bytes(reads[0])

@@ -9,6 +9,8 @@ import struct
 import time
 import zipfile
 
+from .i18n import tr
+
 COLD = (0x0547, 0x2131)
 WARM = (0x0548, 0x1005)
 CPUCS = 0x7F92
@@ -54,7 +56,7 @@ def extract_from_sys(data):
     for recs in _scan_records(data):
         if _descriptor_ids(recs) == WARM:
             return recs
-    raise ValueError('no EZ-Writer (0548:1005) firmware found in this file')
+    raise ValueError(tr('No hay firmware del EZ-Writer (0548:1005) en este archivo.'))
 
 
 def extract(path):
@@ -63,13 +65,13 @@ def extract(path):
     if p.is_dir():
         hits = list(p.rglob('ezwinit.sys'))
         if not hits:
-            raise ValueError(f'ezwinit.sys not found under {p}')
+            raise ValueError(tr('No hay ningún ezwinit.sys dentro de {path}.', path=p))
         return extract_from_sys(hits[0].read_bytes())
     if p.suffix.lower() == '.zip':
         with zipfile.ZipFile(p) as z:
             names = [n for n in z.namelist() if n.lower().endswith('ezwinit.sys')]
             if not names:
-                raise ValueError('ezwinit.sys not found in the zip')
+                raise ValueError(tr('El ZIP no contiene ezwinit.sys.'))
             return extract_from_sys(z.read(names[0]))
     return extract_from_sys(p.read_bytes())
 

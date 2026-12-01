@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from .cart import BLOCK, MIB, parse_header
 from .flash import ERASE, PACKET, Flasher, FlashError, check_bits_only, rewrite_block
+from .i18n import tr
 
 CART_BYTES = 32 * MIB
 NAME_TABLE = 0xFA00          # loader block 1 at 0x8000 + 0x7A00
@@ -52,11 +53,12 @@ def detect_save(rom):
 def prepare(rom, name):
     """Validate a .gba, trim trailing padding like EZClient, and set the EZLoader header fields."""
     if len(rom) < 0xC0 or rom[0xB2] != 0x96 or rom[4:12] != LOGO_START:
-        raise AddGameError('No parece una ROM de GBA (cabecera no válida).')
+        raise AddGameError(tr('No parece una ROM de GBA (cabecera no válida).'))
     label, typ, ssize = detect_save(rom)
     if typ is None:
-        raise AddGameError(f'Este juego guarda con {label}. EZClient lo parcheaba para la SRAM de la tarjeta y '
-                           'ese parche todavía no está implementado: de momento solo juegos con SRAM o sin partidas.')
+        raise AddGameError(tr('Este juego guarda con {save}. EZClient lo parcheaba para la SRAM de la tarjeta y ese '
+                              'parche todavía no está implementado: de momento solo juegos con SRAM o sin partidas.',
+                              save=label))
     pad = rom[-1]
     end = len(rom)
     if pad in (0x00, 0xFF):
@@ -89,7 +91,7 @@ def password_table(cart):
     magic = int.from_bytes(t[0x10:0x14], 'little')
     ptr = int.from_bytes(t[0x14:0x18], 'little')
     if magic != PW_MAGIC or not 0x08000000 <= ptr < 0x08000000 + 0x18000:
-        raise AddGameError('No reconozco la tabla de contraseñas de este EZLoader.')
+        raise AddGameError(tr('No reconozco la tabla de contraseñas de este EZLoader.'))
     return ptr - 0x08000000
 
 
@@ -107,13 +109,13 @@ class Plan:
 
 def plan(cart, game, items):
     if not items:
-        raise AddGameError('La tarjeta no tiene lista de EZLoader.')
+        raise AddGameError(tr('La tarjeta no tiene lista de EZLoader.'))
     last = items[-1]
     start = last.offset + last.size
     end = start + len(game.image)
     if end > CART_BYTES:
-        raise AddGameError(f'No cabe: necesita {len(game.image) / MIB:.2f} MB y quedan '
-                           f'{(CART_BYTES - start) / MIB:.2f} MB.')
+        raise AddGameError(tr('No cabe: necesita {need} y quedan {free}.', need=f'{len(game.image) / MIB:.2f} MB',
+                              free=f'{(CART_BYTES - start) / MIB:.2f} MB'))
     first_full = (start + ERASE - 1) // ERASE
     head = min(first_full * ERASE, end) - start
     head_block = None
@@ -128,10 +130,10 @@ def plan(cart, game, items):
         pos += 2 + table[pos + 1]
     rec = bytes([0x18, len(game.name)]) + game.name.encode('ascii')
     if pos + len(rec) > len(table) or table[pos:pos + len(rec)] != b'\xff' * len(rec):
-        raise AddGameError('No hay sitio libre en la tabla de nombres del EZLoader.')
+        raise AddGameError(tr('No hay sitio libre en la tabla de nombres del EZLoader.'))
     pw = password_table(cart) + (len(items) - 1) * 8   # games are numbered from 0, the loader is not counted
     if cart.read(pw // 64 * 64, 64)[pw % 64:pw % 64 + 8] not in (b'\xff' * 8, b'\0' * 8):
-        raise AddGameError('La entrada de contraseña del juego nuevo no está libre.')
+        raise AddGameError(tr('La entrada de contraseña del juego nuevo no está libre.'))
     return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec, pw, head_block)
 
 
@@ -153,7 +155,7 @@ def _program_bits(f, cart, off, new_bytes):
     want = bytearray(cur)
     want[off - a:off - a + len(new_bytes)] = new_bytes
     if not check_bits_only(cur, want):
-        raise AddGameError(f'El cambio en 0x{off:07X} necesitaría borrar; no se hace.')
+        raise AddGameError(tr('El cambio en {addr} necesitaría borrar; no se hace.', addr=f'0x{off:07X}'))
     # only the halfwords that change are programmed; the rest are sent as FFFF (no-op)
     data = bytearray(b'\xff' * (b - a))
     for i in range(0, b - a, 2):
@@ -167,7 +169,7 @@ def _program_bits(f, cart, off, new_bytes):
             f.program(a + o, bytes(data[o:o + PACKET]))
     f.read_mode()
     if cart.read(a, b - a) != bytes(want):
-        raise FlashError(f'La verificación falló en 0x{a:07X}.')
+        raise FlashError(tr('La verificación falló en {addr}.', addr=f'0x{a:07X}'))
 
 
 def append(cart, game, items, progress=None):
@@ -178,7 +180,7 @@ def append(cart, game, items, progress=None):
     done = 0
     if p.head_block is not None:
         if progress:
-            progress(0, total, 'Preparando el hueco')
+            progress(0, total, tr('Preparando el hueco'))
         base = p.head_block * ERASE
         f.read_mode()
         old = cart.read(base, ERASE)
@@ -189,30 +191,30 @@ def append(cart, game, items, progress=None):
         f.erase_block(blk)
         done += ERASE
         if progress:
-            progress(done, total, 'Borrando')
+            progress(done, total, tr('Borrando'))
     f.read_mode()
     for blk in p.erase_blocks:
         if cart.read(blk * ERASE, ERASE) != b'\xff' * ERASE:
-            raise FlashError(f'El bloque 0x{blk:X} no ha quedado vacío tras borrarlo.')
+            raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo.', block=f'0x{blk:X}'))
     f.write_mode()
     for o in range(0, p.size, 0x8000):
         f.program(p.start + o, game.image[o:o + 0x8000])
         done += 0x8000
         if progress:
-            progress(done, total, 'Grabando')
+            progress(done, total, tr('Grabando'))
     f.read_mode()
     for o in range(0, p.size, MIB):
         n = min(MIB, p.size - o)
         if cart.read(p.start + o, n) != game.image[o:o + n]:
-            raise FlashError('El juego grabado no coincide al leerlo. La lista no se ha tocado.')
+            raise FlashError(tr('El juego grabado no coincide al leerlo. La lista no se ha tocado.'))
         done += n
         if progress:
-            progress(done, total, 'Verificando')
+            progress(done, total, tr('Verificando'))
     _program_bits(f, cart, p.name_off, p.name_record)
     _program_bits(f, cart, p.pw_off, b'\0' * 8)        # no password
     _program_bits(f, cart, p.prev.offset + 0xBE, b'\xce')
     h = cart.read(p.start, 256)
     it = parse_header(p.start, h)
     if it is None or not it.last or cart.read(p.prev.offset + 0xBE, 64)[0] != 0xCE:
-        raise FlashError('El enlace en la lista no se ha verificado.')
+        raise FlashError(tr('El enlace en la lista no se ha verificado.'))
     return p

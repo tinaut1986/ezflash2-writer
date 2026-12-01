@@ -13,6 +13,8 @@ whose 32-bit unsigned drivers do not load on current Windows.
 - Reads the EZ-Flash II loader list (title, code, size, position, header check) and the used/free space.
 - Full backup (32 MB image read twice and compared, plus each item as `.gba` and a `contents.json` with hashes).
 - Export selected items (each read twice and compared).
+- Spanish and English (Settings > Language, applied at the next start). Strings go through
+  `ezflash2.i18n.tr`; a language is one `ezflash2/locale/<code>.json` (check it with `tools/i18n_keys.py`).
 - Contact test (data lines and high address lines), also run before every read or write.
 - **Add a game** to the end of the list (SRAM or no-save games; FLASH/EEPROM saves are refused for now)
   and **remove any game**: later games move up to close the gap and their saves move with them in SRAM.

@@ -1,7 +1,7 @@
 # EZ-Writer USB protocol (EZ-Flash II, firmware from ezwinit.sys / EZClient v3.26)
 
-Status: worked out from static analysis only (8051 firmware + EZClient.exe). Nothing below has been
-sent to the device yet.
+Status: worked out from static analysis (8051 firmware + EZClient.exe). Confirmed on hardware (2026-12-01):
+sessions (0x05/0x06) and ROM reads (0x01), chained at ~187 KiB/s, on a Super Mario Advance (AAME01) cart.
 
 ## Transport
 
@@ -39,12 +39,13 @@ Command handler table at firmware `0x0736` (Keil switch). Host helpers in EZClie
 | `0x02` | `02 a0 a1 a2 sub x` | Flash programming modes (`sub` = 0x65/0x66/0x67/0x68/0x69); uses Intel-style status `0x70`, waits for bit 7. **Writes flash.** |
 | `0x03` | `03 lo hi` | SRAM read stream on EP 0x82 (byte-wide). [`0x4223A0`] |
 | `0x04` | `04 lo hi` | SRAM write; data on EP 0x02. [`0x422400`] |
-| `0x05` | `05` | Short reset/idle command. [`0x4225B0`] |
-| `0x06` | ? | not yet looked at |
-| `0x14` | ? | not yet looked at |
+| `0x05` | `05` | Open session (ref-counted): sets a flag so the main loop stops idling the bus (`OUTC = 0x5F`), `OUTC = 0x9F`. **Needed for chained reads**: without it every packet after the first starts with `FFFF` and comes from a random address. [`0x4225B0`] |
+| `0x06` | `06` | Close session: on the last one, `OUTC = 0x6F` and the flag is cleared. |
+| `0x14` | `14` | Arms EP6 IN with 64 bytes (unused by the host as far as seen). |
 | `0x19` | `19 a0 a1 a2 d0 d1` | Single halfword write to the cart bus. [`0x422460`] |
 | `0x1A` | `1A a0 a1 a2` | Single halfword read; reply on EP 0x84. [`0x4224B0`] |
-| `0x1F`, `0x20`, `0x21` | ? | not yet looked at |
+| `0x1F` | `1F` | Arms EP4 IN (reply packet). |
+| `0x20`, `0x21` | ? | not yet looked at |
 
 ## EZ-Flash II register access (built from `0x19` writes)
 
@@ -78,4 +79,4 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 
 - Exact meaning of `0x09C40000` / `0x09C00000`, and page numbering for the 4 x 32 MB pages.
 - Commands 0x06, 0x14, 0x1F-0x21 and the 0x02 sub-modes in detail (only needed for writing).
-- Confirm everything on hardware, starting with a read of the first 256 bytes (GBA header).
+- Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

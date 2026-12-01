@@ -126,6 +126,21 @@ class EZCart:
             n -= chunk
         return bytes(out)
 
+    # --- SRAM (saves) ----------------------------------------------------------------------
+    SRAM_BYTES = 256 * 1024     # 2 Mbit; the window register wraps at 0x40 (x 4 KiB)
+
+    def read_sram(self):
+        """Whole 256 KiB SRAM: 0x09C00000 = window start in 4 KiB units, then a 64 KiB byte read (cmd 0x03)."""
+        out = bytearray()
+        try:
+            for start in range(0, self.SRAM_BYTES, 0x10000):
+                self._reg(0xE0, start >> 12)
+                self.w.cmd([0x03, 0x00, 0x00])
+                out += bytes(self.w.dev.read(0x82, 0x10000, timeout=20000))
+        finally:
+            self._reg(0xE0, 0)
+        return bytes(out)
+
     def items(self, limit=256):
         """Walk the EZLoader list (see walk/parse_header)."""
         return walk(lambda off: self.read(off, 256), limit)

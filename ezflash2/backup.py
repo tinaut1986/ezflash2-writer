@@ -78,6 +78,11 @@ def backup(out_dir,size=32 * MIB, progress=None, cancelled=lambda: False, cart=N
         if bad:
             raise BackupError(f'{len(bad)} lecturas sueltas no coinciden con la copia (primera en 0x{bad[0]:07X}). '
                               'No se ha guardado nada.')
+        if progress:
+            progress(total, total, 'Leyendo partidas (SRAM)')
+        sram = c.read_sram()
+        if sram != c.read_sram():
+            raise BackupError('La SRAM (partidas) no se ha leído igual dos veces. No se ha guardado nada.')
     finally:
         if own:
             c.close()
@@ -85,6 +90,7 @@ def backup(out_dir,size=32 * MIB, progress=None, cancelled=lambda: False, cart=N
     out = pathlib.Path(out_dir) / f'ezflash2-backup-{stamp}'
     out.mkdir(parents=True, exist_ok=False)
     (out / 'cart.bin').write_bytes(a)
+    (out / 'sram.bin').write_bytes(sram)
     write_items(a, out)
     return out
 

@@ -26,6 +26,17 @@ from the ROM while its window moves. Our loader has to do the same (IWRAM functi
   game**. Appending at the end is safe. Removing the last game is safe.
 - Up to 12 entries per screen page are handled (`cmp #0xB`).
 
+## SRAM (saves), confirmed with the writer 2026-12-01
+
+- 256 KiB (2 Mbit) of SRAM. The GBA/writer SRAM window is 64 KiB.
+- `0x09C00000` (EZClient's halfword `0xE00000`) = start of the 64 KiB window in **4 KiB units**; it wraps at
+  `0x40`. Value 8 shows the same data as value 0 shifted by 32 KiB. Same unit as the loader's save offsets
+  (`0xBA` running sum), so a game's save lives at SRAM `save_offset * 4 KiB`.
+- Writer: command `03 lo hi` streams bytes from the window (`EZCart.read_sram` reads all 256 KiB).
+- The owner's SRAM holds no recognisable save (no Pokemon sector signatures, no FF bytes at all): it looks
+  like power-on garbage, so the cart battery is probably flat.
+- `0x09E00000`, used by the EZLoader, is still unexplained (maybe the window register seen from the GBA side).
+
 ## Still to find
 
 - What `0x09E00000` takes exactly (bank number from the save offset?) and the SRAM size on this cart.

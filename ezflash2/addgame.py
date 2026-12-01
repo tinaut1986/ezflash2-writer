@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 from .cart import BLOCK, MIB, parse_header
-from .flash import ERASE, PACKET, Flasher, FlashError, check_bits_only
+from .flash import ERASE, PACKET, Flasher, FlashError, check_bits_only, rewrite_block
 
 CART_BYTES = 32 * MIB
 NAME_TABLE = 0xFA00          # loader block 1 at 0x8000 + 0x7A00
@@ -102,6 +102,7 @@ class Plan:
     name_off: int
     name_record: bytes
     pw_off: int
+    head_block: object = None
 
 
 def plan(cart, game, items):
@@ -115,9 +116,11 @@ def plan(cart, game, items):
                            f'{(CART_BYTES - start) / MIB:.2f} MB.')
     first_full = (start + ERASE - 1) // ERASE
     head = min(first_full * ERASE, end) - start
+    head_block = None
     if head and cart.read(start, head) != b'\xff' * head:
-        raise AddGameError('El hueco detrás del último juego no está vacío y compartiría bloque de borrado '
-                           'con él. Esto todavía no está implementado.')
+        # the free space shares an erase block with the previous item and holds old data:
+        # that block is rewritten keeping everything before `start`, FF after it
+        head_block = start // ERASE
     blocks = list(range(first_full, (end + ERASE - 1) // ERASE))
     table = cart.read(NAME_TABLE, NAME_TABLE_END - NAME_TABLE)
     pos = 0
@@ -129,7 +132,16 @@ def plan(cart, game, items):
     pw = password_table(cart) + (len(items) - 1) * 8   # games are numbered from 0, the loader is not counted
     if cart.read(pw // 64 * 64, 64)[pw % 64:pw % 64 + 8] not in (b'\xff' * 8, b'\0' * 8):
         raise AddGameError('La entrada de contraseña del juego nuevo no está libre.')
-    return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec, pw)
+    return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec, pw, head_block)
+
+
+def touched_blocks(p):
+    """Erase blocks an append may change (for the safety snapshot)."""
+    tb = {0, p.prev.offset // ERASE, (p.prev.offset + 0xBE) // ERASE}  # block 0 holds the name/password tables
+    if p.head_block is not None:
+        tb.add(p.head_block)
+    tb.update(p.erase_blocks)
+    return sorted(tb)
 
 
 def _program_bits(f, cart, off, new_bytes):
@@ -160,6 +172,14 @@ def append(cart, game, items, progress=None):
     f = Flasher(cart)
     total = len(p.erase_blocks) * ERASE + p.size * 2
     done = 0
+    if p.head_block is not None:
+        if progress:
+            progress(0, total, 'Preparando el hueco')
+        base = p.head_block * ERASE
+        f.read_mode()
+        old = cart.read(base, ERASE)
+        keep = p.start - base
+        rewrite_block(cart, p.head_block, old[:keep] + b'\xff' * (ERASE - keep), expect_old=old)
     f.write_mode()
     for blk in p.erase_blocks:
         f.erase_block(blk)

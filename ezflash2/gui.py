@@ -10,12 +10,15 @@ from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
-    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
+    QInputDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from . import __version__, contacts, firmware, usbdev
+from . import addgame, edit
+from .addgame import AddGameError
 from .backup import BackupError, backup, export_items
+from .flash import FlashError
 from .cart import EZCart, MIB
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
@@ -70,7 +73,7 @@ class Worker(QObject):
         try:
             result = getattr(self, 'job_' + job)(arg)
             self.finished.emit(job, result)
-        except BackupError as e:
+        except (BackupError, AddGameError, FlashError) as e:
             self.failed.emit(job, str(e))
         except Exception as e:  # noqa: BLE001
             self.log.emit(traceback.format_exc())
@@ -123,6 +126,44 @@ class Worker(QObject):
         try:
             self._precheck(c)
             return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+        finally:
+            c.close()
+
+    def _open_for_write(self):
+        c = EZCart()
+        c.present = c.open()
+        if not c.present:
+            c.close()
+            raise BackupError('La tarjeta no responde como una EZ-Flash II.')
+        try:
+            self._precheck(c)
+        except Exception:
+            c.close()
+            raise
+        return c
+
+    def job_add(self, arg):
+        game, snap_dir = arg
+        c = self._open_for_write()
+        try:
+            items = c.items()
+            p = addgame.plan(c, game, items)
+            snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, f'antes de añadir {game.name}')
+            self.log.emit(f'Instantánea de {len(addgame.touched_blocks(p))} bloque(s) en {snap}')
+            addgame.append(c, game, items, progress=self._prog)
+            return {'name': game.name, 'offset': p.start, 'snapshot': snap}
+        finally:
+            c.close()
+
+    def job_remove(self, snap_dir):
+        c = self._open_for_write()
+        try:
+            items = c.items()
+            blocks, last = edit.remove_plan(c, items)
+            snap = edit.snapshot(c, blocks.keys(), snap_dir, f'antes de quitar {last.title}')
+            self.log.emit(f'Instantánea de {len(blocks)} bloque(s) en {snap}')
+            edit.remove_last(c, items, progress=self._prog)
+            return {'title': last.title, 'snapshot': snap}
         finally:
             c.close()
 
@@ -204,6 +245,15 @@ class MainWindow(QMainWindow):
         for b in (self.contacts_btn, self.scan_btn, self.export_btn, self.backup_btn):
             head.addWidget(b)
         cl.addLayout(head)
+        edit_row = QHBoxLayout()
+        self.add_btn = QPushButton('Añadir juego…', clicked=self.add_game)
+        self.remove_btn = QPushButton('Quitar el último…', clicked=self.remove_last)
+        self.snap_label = QLabel('', objectName='muted')
+        edit_row.addWidget(self.add_btn)
+        edit_row.addWidget(self.remove_btn)
+        edit_row.addStretch(1)
+        edit_row.addWidget(self.snap_label)
+        cl.addLayout(edit_row)
         self.usage = QProgressBar(textVisible=False, maximum=CART_BYTES // 1024)
         cl.addWidget(self.usage)
         self.table = QTableWidget(0, 5)
@@ -257,6 +307,10 @@ class MainWindow(QMainWindow):
         self.contacts_btn.setEnabled(ready)
         self.backup_btn.setEnabled(ready)
         self.export_btn.setEnabled(ready and bool(self.table.selectionModel().selectedRows()))
+        listed = ready and len(self.items) >= 1
+        self.add_btn.setEnabled(listed)
+        self.remove_btn.setEnabled(ready and len(self.items) >= 2)
+        self.snap_label.setText(f'Instantáneas en {self.snap_dir()}')
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
 
@@ -331,6 +385,20 @@ class MainWindow(QMainWindow):
                 self.append_log(f'Exportado {p}')
             if result:
                 self.done_box('Exportación hecha', '\n'.join(str(p) for p in result), result[0].parent)
+        elif job == 'add':
+            self.append_log(f'«{result["name"]}» añadido en 0x{result["offset"]:07X} y verificado.')
+            QMessageBox.information(self, 'Juego añadido',
+                                    f'«{result["name"]}» está grabado, verificado y enlazado en la lista.\n\n'
+                                    f'Instantánea previa: {result["snapshot"]}')
+            self.scan()
+            return
+        elif job == 'remove':
+            self.append_log(f'«{result["title"]}» quitado de la lista.')
+            QMessageBox.information(self, 'Juego quitado',
+                                    f'«{result["title"]}» ya no está en la lista.\n\n'
+                                    f'Instantánea previa: {result["snapshot"]}')
+            self.scan()
+            return
         self.update_buttons()
 
     def on_failed(self, job, msg):
@@ -390,6 +458,54 @@ class MainWindow(QMainWindow):
         if d and items:
             self.settings.setValue('last_dir', d)
             self.start('export', (items, d), progress=True)
+
+    def snap_dir(self):
+        return self.settings.value('snap_dir', str(pathlib.Path.home() / 'Documents' / 'EZFlash2Writer'))
+
+    def add_game(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Juego de GBA para añadir', self.last_dir(),
+                                              'ROM de GBA (*.gba *.agb *.bin);;Todos los archivos (*)')
+        if not path:
+            return
+        self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+        try:
+            rom = pathlib.Path(path).read_bytes()
+            game = addgame.prepare(rom, '')
+        except (OSError, AddGameError) as e:
+            QMessageBox.warning(self, 'No se puede añadir', str(e))
+            return
+        default = game.title.title() if game.title else pathlib.Path(path).stem
+        name, ok = QInputDialog.getText(self, 'Nombre en el menú',
+                                        'Nombre que verás en el menú (letras sin acentos, máx. 30):',
+                                        text=default[:30])
+        if not ok:
+            return
+        game = addgame.prepare(rom, name)
+        used = sum(it.size for it in self.items)
+        if used + len(game.image) > CART_BYTES:
+            QMessageBox.warning(self, 'No cabe', f'Necesita {human(len(game.image))} y quedan '
+                                                 f'{human(CART_BYTES - used)}.')
+            return
+        msg = (f'Se añadirá al final de la lista:\n\n'
+               f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · partida: {game.save}\n\n'
+               f'Antes se guarda una instantánea de los bloques que se tocan en\n{self.snap_dir()}\n\n¿Grabar?')
+        if QMessageBox.question(self, 'Añadir juego', msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(f'Añadiendo «{game.name}» ({human(len(game.image))})…')
+            self.start('add', (game, self.snap_dir()), progress=True)
+
+    def remove_last(self):
+        if len(self.items) < 2:
+            return
+        last = self.items[-1]
+        msg = (f'Se quitará de la lista el último juego:\n\n  {last.title} ({human(last.size)})\n\n'
+               'Para ello se borra y se regraba el bloque del EZLoader (nombre y contraseña) y el de la '
+               'cabecera del juego anterior, verificando cada uno. Antes se guarda una instantánea en\n'
+               f'{self.snap_dir()}\n\nNo desenchufes nada mientras tanto. ¿Quitar?')
+        if QMessageBox.question(self, 'Quitar el último juego', msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(f'Quitando «{last.title}»…')
+            self.start('remove', self.snap_dir(), progress=True)
 
     def choose_firmware(self):
         path, _ = QFileDialog.getOpenFileName(

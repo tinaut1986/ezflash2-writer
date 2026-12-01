@@ -37,6 +37,10 @@ def test(reads=8, cart=None):
         c.present = c.open()
     try:
         data = [c.w.read(0, 256) for _ in range(reads)]
+        # high address lines A16-A23 (pins 22-29, byte address bits 17-24): if reading at 1<<k gives the
+        # same bytes as at 0, line k is stuck (the header at 0 does not repeat elsewhere on a real cart)
+        base = data[0][:64]
+        bad_addr = [(k - 1, k + 5) for k in range(17, 25) if c.w.read(1 << k, 64) == base]
     finally:
         if own:
             c.close()
@@ -44,13 +48,18 @@ def test(reads=8, cart=None):
     per = len(LOGO) // 2 * reads
     bad = [(b, PIN[b], errs[b] / per) for b in range(16) if errs[b]]
     stable = all(d == data[0] for d in data)
-    return {'ok': c.present and stable and not bad, 'present': c.present, 'stable': stable,
-            'bad_lines': bad, 'title': data[0][0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')}
+    return {'ok': c.present and stable and not bad and not bad_addr, 'present': c.present, 'stable': stable,
+            'bad_lines': bad, 'bad_addr': bad_addr,
+            'title': data[0][0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')}
 
 
 def describe(res):
     if res['ok']:
         return 'Contactos bien: la cabecera se lee perfecta y estable.'
+    if res.get('bad_addr'):
+        lines = ', '.join(f'A{a} (pin {p})' for a, p in res['bad_addr'])
+        return ('Falso contacto en una línea de dirección: ' + lines + '. Todo se lee desde otra posición. '
+                'Recoloca la tarjeta o limpia esos pines (el pin 1 es el del extremo con la muesca).')
     if len(res['bad_lines']) >= 12 and min(r for _, _, r in res['bad_lines']) > 0.3:
         return ('No llega nada coherente de la tarjeta (todas las líneas fallan al azar): falla la '
                 'alimentación o el control (pines 1-5 o 30-32), o la tarjeta no está bien metida. '

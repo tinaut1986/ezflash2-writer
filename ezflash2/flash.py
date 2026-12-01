@@ -1,0 +1,72 @@
+"""Flash erase/program on the EZ-Flash II (AMD command set, two chips). See docs/protocol.md.
+
+Every write is verified by reading back. Bit-only changes (1 -> 0) can be programmed without an erase.
+"""
+import time
+
+from .cart import BLOCKS
+from .usbdev import EP_REPLY, EP_DATA_OUT
+
+ERASE = 0x20000     # 128 KiB erase block
+CHUNK = 0x8000      # 32 KiB program unit used by EZClient
+PACKET = 64         # firmware programs one 64-byte write buffer per USB packet
+
+
+class FlashError(Exception):
+    pass
+
+
+class Flasher:
+    def __init__(self, cart):
+        self.c = cart
+        self.w = cart.w
+
+    # bus helpers --------------------------------------------------------------------------------
+    def _w16(self, hw, value):
+        self.w.cmd([0x19, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, value & 0xFF, value >> 8], settle=0)
+
+    def _r16(self, hw):
+        self.w.cmd([0x1A, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16], settle=0)
+        r = bytes(self.w.dev.read(EP_REPLY, 64, timeout=1000))
+        return r[0] | r[1] << 8
+
+    def write_mode(self):
+        self.c._reg(0xE2, 0x15FF)
+        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.c._run(BLOCKS['cb4_amd_reset'])
+
+    def read_mode(self):
+        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.c._reg(0xE2, 0xD2FF)
+
+    # operations (call write_mode() first, read_mode() before reading) ---------------------------
+    def erase_block(self, block, timeout=15.0):
+        """Erase 128 KiB block `block` on both chips; waits until it reads FFFF."""
+        hw = block << 16
+        for a, v in ((0xAAA, 0xAA), (0x554, 0x55), (0xAAA, 0x80), (0xAAA, 0xAA), (0x554, 0x55)):
+            self._w16(a, v)
+        self._w16(hw, 0x30)
+        for a, v in ((0xAAB, 0xAA), (0x555, 0x55), (0xAAB, 0x80), (0xAAB, 0xAA), (0x555, 0x55)):
+            self._w16(a, v)
+        self._w16(hw + 1, 0x30)
+        t = time.time()
+        while time.time() - t < timeout:
+            time.sleep(0.1)
+            if self._r16(hw) == 0xFFFF and self._r16(hw + 1) == 0xFFFF:
+                return time.time() - t
+        raise FlashError(f'El borrado del bloque 0x{block:X} no terminó en {timeout:.0f} s.')
+
+    def program(self, off, data):
+        """Program data (multiple of 64 bytes) at byte offset off (64-byte aligned), firmware mode 0x66."""
+        if off % PACKET or len(data) % PACKET or not data:
+            raise ValueError('program() needs 64-byte aligned offset and length')
+        hw = off // 2
+        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.w.cmd([0x02, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, 0x66])
+        self.w.dev.write(EP_DATA_OUT, data, timeout=30000)
+        time.sleep(0.02)
+
+
+def check_bits_only(old, new):
+    """True if new can be programmed over old without an erase (only 1 -> 0 changes)."""
+    return all((o & n) == n for o, n in zip(old, new))

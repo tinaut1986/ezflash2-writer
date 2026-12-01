@@ -1,0 +1,174 @@
+"""Append a game to the end of the EZLoader list.
+
+Order of work, so that a failure never leaves a broken list:
+  1. erase the free blocks the game needs and program the game (with its list header fields);
+  2. add its menu name in the loader's name table (only clears bits of FF bytes);
+  3. link it: the previous last item's 0xBE goes from 0xCF to 0xCE (clears one bit).
+Until step 3 the loader still sees the old list. Every step is read back and verified.
+"""
+import re
+from dataclasses import dataclass
+
+from .cart import BLOCK, MIB, parse_header
+from .flash import ERASE, PACKET, Flasher, FlashError, check_bits_only
+
+CART_BYTES = 32 * MIB
+NAME_TABLE = 0xFA00          # loader block 1 at 0x8000 + 0x7A00
+NAME_TABLE_END = 0x10000
+LOGO_START = bytes.fromhex('24ffae51699aa221')
+
+# save library ID in the ROM -> (EZLoader save type 0xBC, save size in 4 KiB units 0xBA)
+SAVE_TYPES = [
+    (rb'SRAM_F_V\d\d\d', 'SRAM', 1, 8),
+    (rb'SRAM_V\d\d\d', 'SRAM', 1, 8),
+    (rb'FLASH1M_V\d\d\d', 'FLASH1M', None, None),
+    (rb'FLASH512_V\d\d\d', 'FLASH512', None, None),
+    (rb'FLASH_V\d\d\d', 'FLASH', None, None),
+    (rb'EEPROM_V\d\d\d', 'EEPROM', None, None),
+]
+
+
+class AddGameError(Exception):
+    pass
+
+
+@dataclass
+class PreparedGame:
+    image: bytes        # trimmed, padded to 32 KiB, header fields set
+    title: str
+    code: str
+    name: str           # menu name
+    save: str           # 'SRAM', 'ninguna', ...
+    original_size: int
+
+
+def detect_save(rom):
+    for pat, label, typ, size in SAVE_TYPES:
+        if re.search(pat, rom):
+            return label, typ, size
+    return 'ninguna', 0, 0
+
+
+def prepare(rom, name):
+    """Validate a .gba, trim trailing padding like EZClient, and set the EZLoader header fields."""
+    if len(rom) < 0xC0 or rom[0xB2] != 0x96 or rom[4:12] != LOGO_START:
+        raise AddGameError('No parece una ROM de GBA (cabecera no válida).')
+    label, typ, ssize = detect_save(rom)
+    if typ is None:
+        raise AddGameError(f'Este juego guarda con {label}. EZClient lo parcheaba para la SRAM de la tarjeta y '
+                           'ese parche todavía no está implementado: de momento solo juegos con SRAM o sin partidas.')
+    pad = rom[-1]
+    end = len(rom)
+    if pad in (0x00, 0xFF):
+        end = len(rom.rstrip(bytes([pad])))
+    end = max(end, 0xC0)
+    size = (end + BLOCK - 1) // BLOCK * BLOCK
+    img = bytearray(rom[:size].ljust(size, b'\xff'))
+    img[0xB4] = 0x00
+    img[0xB5] = 0xC0
+    img[0xB6:0xB8] = b'\0\0'
+    img[0xB8:0xBA] = (size // BLOCK).to_bytes(2, 'little')
+    img[0xBA:0xBC] = ssize.to_bytes(2, 'little')
+    img[0xBC] = typ
+    img[0xBD] = (-sum(img[0xA0:0xBD]) - 0x19) & 0xFF
+    img[0xBE] = 0xCF
+    img[0xBF] = 0x00
+    clean = re.sub(r'[^ -~]', '', name).strip()[:30] or img[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')
+    return PreparedGame(bytes(img), img[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace'),
+                        img[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace'), clean, label, len(rom))
+
+
+@dataclass
+class Plan:
+    start: int
+    size: int
+    erase_blocks: list
+    prev: object
+    name_off: int
+    name_record: bytes
+
+
+def plan(cart, game, items):
+    if not items:
+        raise AddGameError('La tarjeta no tiene lista de EZLoader.')
+    last = items[-1]
+    start = last.offset + last.size
+    end = start + len(game.image)
+    if end > CART_BYTES:
+        raise AddGameError(f'No cabe: necesita {len(game.image) / MIB:.2f} MB y quedan '
+                           f'{(CART_BYTES - start) / MIB:.2f} MB.')
+    first_full = (start + ERASE - 1) // ERASE
+    head = min(first_full * ERASE, end) - start
+    if head and cart.read(start, head) != b'\xff' * head:
+        raise AddGameError('El hueco detrás del último juego no está vacío y compartiría bloque de borrado '
+                           'con él. Esto todavía no está implementado.')
+    blocks = list(range(first_full, (end + ERASE - 1) // ERASE))
+    table = cart.read(NAME_TABLE, NAME_TABLE_END - NAME_TABLE)
+    pos = 0
+    while pos < len(table) and table[pos] == 0x18:
+        pos += 2 + table[pos + 1]
+    rec = bytes([0x18, len(game.name)]) + game.name.encode('ascii')
+    if pos + len(rec) > len(table) or table[pos:pos + len(rec)] != b'\xff' * len(rec):
+        raise AddGameError('No hay sitio libre en la tabla de nombres del EZLoader.')
+    return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec)
+
+
+def _program_bits(f, cart, off, new_bytes):
+    """Program a small change (only 1 -> 0) at off, in whole 64-byte packets of unchanged FF words."""
+    a = off // PACKET * PACKET
+    b = (off + len(new_bytes) + PACKET - 1) // PACKET * PACKET
+    f.read_mode()
+    cur = cart.read(a, b - a)
+    want = bytearray(cur)
+    want[off - a:off - a + len(new_bytes)] = new_bytes
+    if not check_bits_only(cur, want):
+        raise AddGameError(f'El cambio en 0x{off:07X} necesitaría borrar; no se hace.')
+    # only the halfwords that change are programmed; the rest are sent as FFFF (no-op)
+    data = bytearray(b'\xff' * (b - a))
+    for i in range(0, b - a, 2):
+        if want[i:i + 2] != cur[i:i + 2]:
+            data[i:i + 2] = want[i:i + 2]
+    f.write_mode()
+    f.program(a, bytes(data))
+    f.read_mode()
+    if cart.read(a, b - a) != bytes(want):
+        raise FlashError(f'La verificación falló en 0x{a:07X}.')
+
+
+def append(cart, game, items, progress=None):
+    """Run the plan. progress(done, total, phase)."""
+    p = plan(cart, game, items)
+    f = Flasher(cart)
+    total = len(p.erase_blocks) * ERASE + p.size * 2
+    done = 0
+    f.write_mode()
+    for blk in p.erase_blocks:
+        f.erase_block(blk)
+        done += ERASE
+        if progress:
+            progress(done, total, 'Borrando')
+    f.read_mode()
+    for blk in p.erase_blocks:
+        if cart.read(blk * ERASE, ERASE) != b'\xff' * ERASE:
+            raise FlashError(f'El bloque 0x{blk:X} no ha quedado vacío tras borrarlo.')
+    f.write_mode()
+    for o in range(0, p.size, 0x8000):
+        f.program(p.start + o, game.image[o:o + 0x8000])
+        done += 0x8000
+        if progress:
+            progress(done, total, 'Grabando')
+    f.read_mode()
+    for o in range(0, p.size, MIB):
+        n = min(MIB, p.size - o)
+        if cart.read(p.start + o, n) != game.image[o:o + n]:
+            raise FlashError('El juego grabado no coincide al leerlo. La lista no se ha tocado.')
+        done += n
+        if progress:
+            progress(done, total, 'Verificando')
+    _program_bits(f, cart, p.name_off, p.name_record)
+    _program_bits(f, cart, p.prev.offset + 0xBE, b'\xce')
+    h = cart.read(p.start, 256)
+    it = parse_header(p.start, h)
+    if it is None or not it.last or cart.read(p.prev.offset + 0xBE, 64)[0] != 0xCE:
+        raise FlashError('El enlace en la lista no se ha verificado.')
+    return p

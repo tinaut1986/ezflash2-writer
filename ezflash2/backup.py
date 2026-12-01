@@ -13,6 +13,21 @@ class BackupError(Exception):
     pass
 
 
+def describe_diff(a, b, base=0):
+    """Spanish summary of where two equal-length reads differ: count and the first ranges."""
+    ranges = []
+    for i in range(0, len(a), 64):
+        if a[i:i + 64] != b[i:i + 64]:
+            if ranges and ranges[-1][1] == i:
+                ranges[-1][1] = i + 64
+            else:
+                ranges.append([i, i + 64])
+    n = sum((e - s) // 64 for s, e in ranges)
+    shown = ', '.join(f'0x{base + s:07X}-0x{base + e - 1:07X}' for s, e in ranges[:4])
+    more = f' y {len(ranges) - 4} zonas más' if len(ranges) > 4 else ''
+    return f'({n} bloques de 64 bytes en {len(ranges)} zona(s): {shown}{more})'
+
+
 def backup(out_dir, size=32 * MIB, progress=None, cancelled=lambda: False, cart=None):
     """Back up `size` bytes of the cart into a new timestamped folder under out_dir.
 
@@ -26,24 +41,24 @@ def backup(out_dir, size=32 * MIB, progress=None, cancelled=lambda: False, cart=
         c.present = c.open()
     try:
         if not c.present:
-            raise BackupError('The cart did not answer like an EZ-Flash II.')
+            raise BackupError('La tarjeta no responde como una EZ-Flash II.')
         for n in (1, 2):
             buf = bytearray()
             for off in range(0, size, MIB):
                 if cancelled():
-                    raise BackupError('Cancelled.')
+                    raise BackupError('Cancelado.')
                 buf += c.read(off, MIB)
                 if progress:
-                    progress((n - 1) * size + len(buf), total, f'Pass {n} of 2')
+                    progress((n - 1) * size + len(buf), total, f'Lectura {n} de 2')
             passes.append(bytes(buf))
     finally:
         if own:
             c.close()
     a, b = passes
     if a != b:
-        bad = sum(1 for i in range(0, size, 64) if a[i:i + 64] != b[i:i + 64])
-        raise BackupError(f'The two reads differ in {bad} places. Clean the cart contacts and try again. '
-                          'Nothing was saved.')
+        raise BackupError('Las dos lecturas no coinciden ' + describe_diff(a, b) +
+                          '. No se ha guardado nada.\n\nSi se repite, limpia los contactos de la tarjeta '
+                          'con alcohol isopropílico y vuelve a intentarlo.')
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
     out = pathlib.Path(out_dir) / f'ezflash2-backup-{stamp}'
     out.mkdir(parents=True, exist_ok=False)
@@ -68,7 +83,7 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
                 buf = bytearray()
                 for off in range(it.offset, it.offset + it.size, MIB):
                     if cancelled():
-                        raise BackupError('Cancelled.')
+                        raise BackupError('Cancelado.')
                     chunk = c.read(off, min(MIB, it.offset + it.size - off))
                     buf += chunk
                     done += len(chunk)
@@ -76,7 +91,9 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
                         progress(done, total, f'{it.title} ({n}/2)')
                 reads.append(bytes(buf))
             if reads[0] != reads[1]:
-                raise BackupError(f'"{it.title}" read differently twice. Clean the cart contacts and try again.')
+                raise BackupError(f'«{it.title}» no se ha leído igual las dos veces '
+                                  + describe_diff(reads[0], reads[1], it.offset)
+                                  + '.\n\nLimpia los contactos de la tarjeta y vuelve a intentarlo.')
             name = re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
             path = pathlib.Path(out_dir) / name
             path.write_bytes(reads[0])

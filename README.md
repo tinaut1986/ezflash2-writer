@@ -28,6 +28,9 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `tools/load_fw.py` - uploads that firmware to the cold writer over WinUSB (pyusb + libusb-package). Tested: the device comes back as `0548:1005` "EZ-Writer fujitsu".
 - `tools/dis8051.py`, `tools/pe_dis.py`, `tools/pe_xrefs.py` - analysis helpers (8051 with EZ-USB register names; x86 PE).
 - `tools/read_header.py`, `tools/dump_rom.py` - read-only: GBA header check and full ROM dump (size probe, two passes compared).
+- `ezw.py` (writer), `ezcart.py` (EZ-Flash II: detect, pages, item list) - library.
+- `tools/ez_probe.py`, `tools/ez_dump.py` - EZ-Flash detect/header check and full dump + per-item split.
+- `data/freezetool_blocks.json` - EZClient command blocks captured by Free EZ Tool (GPLv2).
 - `docs/protocol.md` - the USB protocol as far as it is known.
 
 ## Plan

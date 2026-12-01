@@ -75,8 +75,22 @@ flash back in read mode.
 Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40, then `0x01` reads in
 0x8000-byte chunks; it checks a magic `EDCX` (`0x58434445`) in the loader area.
 
+## Confirmed on the owner's EZ-Flash II (2026-12-01)
+
+- Detection + setup = Free EZ Tool's capture of EZClient (`ezcart.EZCart.open`): reply words 14-17 of the
+  detect block are `1222 0022 1222 0022` when the cart is present.
+- The loader list: each item has a GBA header; size in 32 KiB blocks at `0xB8` (LE16), `0xBE` = `0xCE`
+  (more items follow) or `0xCF` (last item). Items are stored trimmed.
+- Card content: EZLoader (96 KiB), FF6 Advance BZ6P (trimmed), Pokemon Leaf Green BPGS (trimmed); the rest of
+  the 32 MB is old data, not erased.
+- Writing `page * 0x400` to `0x09880000` changes nothing (all 4 "pages" show the EZLoader) and the first
+  32 MB do not mirror at 4/8/16 MB: this cart is most likely 256 Mbit (32 MB), so page 0 is the whole cart.
+- Contact quality matters: dirty edge contacts gave non-repeatable reads on every AD line; isopropyl alcohol fixed it.
+  Always compare two passes.
+
 ## Still open
 
-- Exact meaning of `0x09C40000` / `0x09C00000`, and page numbering for the 4 x 32 MB pages.
+- Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.
+- What the cb3 block (halfwords 0x52-0x54, 0x62/0x64) talks to (CPLD or RTC).
 - Commands 0x20, 0x21 and the 0x02 sub-modes in detail (only needed for writing).
 - Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

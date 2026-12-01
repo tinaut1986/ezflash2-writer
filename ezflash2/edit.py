@@ -26,16 +26,44 @@ def snapshot(cart, blocks, out_dir, label):
     return out
 
 
+def snapshot_from_image(image, blocks, out_dir, label, sram=None):
+    """Like snapshot(), from an image that was already read twice and compared; optionally with the SRAM."""
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    out = pathlib.Path(out_dir) / f'ezflash2-instantanea-{stamp}'
+    out.mkdir(parents=True, exist_ok=False)
+    manifest = {'label': label, 'blocks': []}
+    for b in sorted(set(blocks)):
+        name = f'block_{b:04X}.bin'
+        (out / name).write_bytes(image[b * ERASE:(b + 1) * ERASE])
+        manifest['blocks'].append({'block': b, 'offset': b * ERASE, 'file': name})
+    if sram is not None:
+        (out / 'sram.bin').write_bytes(sram)
+        manifest['sram'] = 'sram.bin'
+    (out / 'instantanea.json').write_text(json.dumps(manifest, indent=2))
+    return out
+
+
+def describe_snapshot(folder):
+    manifest = json.loads((pathlib.Path(folder) / 'instantanea.json').read_text())
+    return manifest.get('label', ''), len(manifest['blocks']), 'sram' in manifest
+
+
 def restore_snapshot(cart, folder, progress=None):
-    """Write the blocks of a snapshot back (only those that differ)."""
+    """Write the blocks (and the SRAM, if saved) of a snapshot back; only blocks that differ are rewritten."""
     folder = pathlib.Path(folder)
     manifest = json.loads((folder / 'instantanea.json').read_text())
     changed = 0
+    total = len(manifest['blocks'])
+    if 'sram' in manifest:
+        sram = (folder / manifest['sram']).read_bytes()
+        if cart.read_sram() != sram:
+            cart.write_sram(0, sram)
+            changed += 1
     for n, e in enumerate(manifest['blocks']):
         data = (folder / e['file']).read_bytes()
         changed += rewrite_block(cart, e['block'], data)
         if progress:
-            progress(n + 1, len(manifest['blocks']), 'Restaurando')
+            progress(n + 1, total, f'Restaurando ({n + 1}/{total})')
     return changed
 
 

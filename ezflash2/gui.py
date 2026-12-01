@@ -19,7 +19,9 @@ from . import addgame, edit
 from .addgame import AddGameError
 from .backup import BackupError, backup, export_items
 from .flash import FlashError
+from . import remove
 from .cart import EZCart, MIB
+from .flash import ERASE
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
 
@@ -165,15 +167,47 @@ class Worker(QObject):
         finally:
             c.close()
 
-    def job_remove(self, snap_dir):
+    def job_remove(self, arg):
+        index, title, snap_dir = arg
         c = self._open_for_write()
         try:
             items = c.items()
-            blocks, last = edit.remove_plan(c, items)
-            snap = edit.snapshot(c, blocks.keys(), snap_dir, f'antes de quitar {last.title}')
-            self.log.emit(f'Instantánea de {len(blocks)} bloque(s) en {snap}')
-            edit.remove_last(c, items, progress=self._prog)
-            return {'title': last.title, 'snapshot': snap}
+            if not 1 <= index < len(items) or items[index].title != title:
+                raise BackupError('La lista de la tarjeta ha cambiado; vuelve a leerla.')
+            old_end = items[-1].offset + items[-1].size
+            region_end = (old_end + ERASE - 1) // ERASE * ERASE
+            # read everything that may move, twice, in 1 MiB pieces
+            image = bytearray()
+            for n in (1, 2):
+                buf = bytearray()
+                for off in range(0, region_end, MIB):
+                    if self._cancel:
+                        raise BackupError('Cancelado. No se ha escrito nada.')
+                    buf += c.read(off, min(MIB, region_end - off))
+                    self._prog((n - 1) * region_end + len(buf), 2 * region_end, f'Leyendo ({n}/2)')
+                if n == 1:
+                    image = buf
+                elif buf != image:
+                    raise BackupError('La tarjeta no se ha leído igual dos veces; no se ha escrito nada.')
+            image = bytes(image)
+            sram = c.read_sram()
+            if sram != c.read_sram():
+                raise BackupError('La SRAM no se ha leído igual dos veces; no se ha escrito nada.')
+            res = remove.compose(image, items, index, addgame.password_table(c), sram)
+            blocks = remove.changed_blocks(image, res.image)
+            snap = edit.snapshot_from_image(image, blocks, snap_dir, f'antes de quitar {title}',
+                                            sram if res.sram is not None else None)
+            self.log.emit(f'Instantánea de {len(blocks)} bloque(s)'
+                          f'{" y la SRAM" if res.sram is not None else ""} en {snap}')
+            remove.apply(c, image, res, progress=self._prog)
+            return {'title': title, 'snapshot': snap, 'blocks': len(blocks), 'sram': res.sram is not None}
+        finally:
+            c.close()
+
+    def job_restore(self, folder):
+        c = self._open_for_write()
+        try:
+            return {'changed': edit.restore_snapshot(c, folder, progress=self._prog), 'folder': folder}
         finally:
             c.close()
 
@@ -258,10 +292,12 @@ class MainWindow(QMainWindow):
         cl.addLayout(head)
         edit_row = QHBoxLayout()
         self.add_btn = QPushButton('Añadir juego…', clicked=self.add_game)
-        self.remove_btn = QPushButton('Quitar el último…', objectName='danger', clicked=self.remove_last)
+        self.remove_btn = QPushButton('Quitar seleccionado…', objectName='danger', clicked=self.remove_selected)
+        self.restore_btn = QPushButton('Restaurar instantánea…', clicked=self.restore)
         self.snap_label = QLabel('', objectName='muted')
         edit_row.addWidget(self.add_btn)
         edit_row.addWidget(self.remove_btn)
+        edit_row.addWidget(self.restore_btn)
         edit_row.addStretch(1)
         edit_row.addWidget(self.snap_label)
         cl.addLayout(edit_row)
@@ -321,7 +357,9 @@ class MainWindow(QMainWindow):
         self.export_btn.setEnabled(ready and bool(self.table.selectionModel().selectedRows()))
         listed = ready and len(self.items) >= 1
         self.add_btn.setEnabled(listed)
-        self.remove_btn.setEnabled(ready and len(self.items) >= 2)
+        sel = self.selected_row()
+        self.remove_btn.setEnabled(ready and sel is not None and sel >= 1)
+        self.restore_btn.setEnabled(ready)
         self.snap_label.setText(f'Instantáneas en {self.snap_dir()}')
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
@@ -406,10 +444,17 @@ class MainWindow(QMainWindow):
             self.scan()
             return
         elif job == 'remove':
-            self.append_log(f'«{result["title"]}» quitado de la lista.')
+            extra = ' y las partidas de los juegos siguientes se han desplazado' if result['sram'] else ''
+            self.append_log(f'«{result["title"]}» quitado ({result["blocks"]} bloques regrabados{extra}).')
             QMessageBox.information(self, 'Juego quitado',
-                                    f'«{result["title"]}» ya no está en la lista.\n\n'
+                                    f'«{result["title"]}» ya no está en la lista{extra}. Todo verificado.\n\n'
                                     f'Instantánea previa: {result["snapshot"]}')
+            self.scan()
+            return
+        elif job == 'restore':
+            self.append_log(f'Instantánea restaurada ({result["changed"]} bloque(s) regrabados).')
+            QMessageBox.information(self, 'Instantánea restaurada',
+                                    f'La tarjeta vuelve a estar como en\n{result["folder"]}')
             self.scan()
             return
         self.update_buttons()
@@ -508,18 +553,45 @@ class MainWindow(QMainWindow):
             self.append_log(f'Añadiendo «{game.name}» ({human(len(game.image))})…')
             self.start('add', (game, self.snap_dir()), progress=True)
 
-    def remove_last(self):
-        if len(self.items) < 2:
+    def selected_row(self):
+        rows = [i.row() for i in self.table.selectionModel().selectedRows()]
+        return rows[0] if len(rows) == 1 else None
+
+    def remove_selected(self):
+        r = self.selected_row()
+        if r is None or r == 0:
             return
-        last = self.items[-1]
-        msg = (f'Se quitará de la lista el último juego:\n\n  {last.title} ({human(last.size)})\n\n'
-               'Para ello se borra y se regraba el bloque del EZLoader (nombre y contraseña) y el de la '
-               'cabecera del juego anterior, verificando cada uno. Antes se guarda una instantánea en\n'
-               f'{self.snap_dir()}\n\nNo desenchufes nada mientras tanto. ¿Quitar?')
-        if QMessageBox.question(self, 'Quitar el último juego', msg) == QMessageBox.Yes:
+        it = self.items[r]
+        name = self.names[r - 1] if r - 1 < len(self.names) else it.title
+        moved = self.items[r + 1:]
+        moved_mb = sum(x.size for x in moved)
+        if moved:
+            detail = (f'Los {len(moved)} juego(s) que van detrás ({human(moved_mb)}) se moverán hacia delante para '
+                      'tapar el hueco, y sus partidas se desplazarán en la SRAM. Puede tardar varios minutos.')
+        else:
+            detail = 'Es el último de la lista: solo se actualiza la lista.'
+        msg = (f'Se quitará de la tarjeta:\n\n  {name}  ({it.title} {it.code}, {human(it.size)})\n\n{detail}\n\n'
+               'Antes se guarda una instantánea de todo lo que cambia (y de la SRAM) en\n'
+               f'{self.snap_dir()}\ny cada bloque se verifica. No desenchufes nada mientras tanto. ¿Quitar?')
+        if QMessageBox.question(self, 'Quitar juego', msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
-            self.append_log(f'Quitando «{last.title}»…')
-            self.start('remove', self.snap_dir(), progress=True)
+            self.append_log(f'Quitando «{name}»…')
+            self.start('remove', (r, it.title, self.snap_dir()), progress=True)
+
+    def restore(self):
+        d = QFileDialog.getExistingDirectory(self, 'Instantánea a restaurar', self.snap_dir())
+        if not d:
+            return
+        try:
+            label, nblocks, has_sram = edit.describe_snapshot(d)
+        except (OSError, ValueError, KeyError):
+            QMessageBox.warning(self, 'Restaurar', 'Esa carpeta no es una instantánea de esta app.')
+            return
+        msg = (f'Se restaurará la instantánea\n{d}\n({label}: {nblocks} bloque(s)'
+               f'{" y la SRAM" if has_sram else ""}).\n\nLos bloques que difieran se borran y se regraban. ¿Seguir?')
+        if QMessageBox.question(self, 'Restaurar instantánea', msg) == QMessageBox.Yes:
+            self.append_log(f'Restaurando {d}…')
+            self.start('restore', d, progress=True)
 
     def choose_firmware(self):
         path, _ = QFileDialog.getOpenFileName(

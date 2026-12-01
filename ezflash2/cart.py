@@ -4,6 +4,7 @@ Sequences come from EZClient (static analysis) and Free EZ Tool's USB capture of
 (freezetool_blocks.json). Read-only: no erase/program commands are sent.
 """
 import json
+import time
 import pathlib
 from dataclasses import dataclass
 from .usbdev import Writer, EP_REPLY, MIB
@@ -140,6 +141,25 @@ class EZCart:
         finally:
             self._reg(0xE0, 0)
         return bytes(out)
+
+    def write_sram(self, offset, data):
+        """Write bytes to SRAM at `offset` (4 KiB aligned, length a multiple of 64), in 32 KiB pieces:
+        window 0x09C00000 = piece offset / 4 KiB, command 04 00 00, data on EP 0x02. Verified by read-back."""
+        if offset % 0x1000 or len(data) % 64 or offset + len(data) > self.SRAM_BYTES:
+            raise ValueError('write_sram needs a 4 KiB aligned offset and a multiple of 64 bytes')
+        try:
+            for o in range(0, len(data), 0x8000):
+                piece = data[o:o + 0x8000]
+                self._reg(0xE0, (offset + o) >> 12)
+                self.w.cmd([0x04, 0x00, 0x00])
+                self.w.dev.write(0x02, piece, timeout=20000)
+                time.sleep(0.02)
+                self.w.cmd([0x03, 0x00, 0x00])
+                back = bytes(self.w.dev.read(0x82, len(piece), timeout=20000))
+                if back != piece:
+                    raise IOError(f'SRAM verify failed at 0x{offset + o:05X}')
+        finally:
+            self._reg(0xE0, 0)
 
     def menu_names(self, count, table=0xFA00, end=0x10000):
         """EZLoader menu names (records 0x18 len text), one per game after the loader."""

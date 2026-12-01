@@ -39,9 +39,18 @@ QWidget { font-size: 10pt; }
 QFrame#card { background: palette(base); border: 1px solid palette(mid); border-radius: 10px; }
 QLabel#title { font-size: 13pt; font-weight: 600; }
 QLabel#muted { color: palette(placeholder-text); }
-QPushButton { padding: 6px 14px; border-radius: 6px; }
-QPushButton#primary { background: #2f81f7; color: white; border: none; font-weight: 600; }
-QPushButton#primary:disabled { background: palette(mid); color: palette(placeholder-text); }
+QPushButton { padding: 6px 14px; border-radius: 6px; background: #30343b; border: 1px solid #454a53;
+              color: #e6e8eb; }
+QPushButton:hover { background: #3a3f47; border-color: #5a606a; }
+QPushButton:pressed { background: #262a30; }
+QPushButton:disabled { background: #25282d; border-color: #33373d; color: #6b7078; }
+QPushButton#primary { background: #2f81f7; color: white; border: 1px solid #2f81f7; font-weight: 600; }
+QPushButton#primary:hover { background: #4a93f8; border-color: #4a93f8; }
+QPushButton#primary:pressed { background: #2569cc; }
+QPushButton#primary:disabled { background: #25282d; border-color: #33373d; color: #6b7078; }
+QPushButton#danger { color: #ff8a80; border-color: #6b3434; }
+QPushButton#danger:hover { background: #3d2a2a; border-color: #8a4343; }
+QPushButton#danger:disabled { color: #6b7078; border-color: #33373d; }
 QProgressBar { border: none; border-radius: 4px; background: palette(mid); height: 8px; text-align: center; }
 QProgressBar::chunk { background: #2f81f7; border-radius: 4px; }
 QTableWidget { border: none; gridline-color: transparent; }
@@ -249,7 +258,7 @@ class MainWindow(QMainWindow):
         cl.addLayout(head)
         edit_row = QHBoxLayout()
         self.add_btn = QPushButton('Añadir juego…', clicked=self.add_game)
-        self.remove_btn = QPushButton('Quitar el último…', clicked=self.remove_last)
+        self.remove_btn = QPushButton('Quitar el último…', objectName='danger', clicked=self.remove_last)
         self.snap_label = QLabel('', objectName='muted')
         edit_row.addWidget(self.add_btn)
         edit_row.addWidget(self.remove_btn)

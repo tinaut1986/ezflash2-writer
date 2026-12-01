@@ -1,0 +1,4 @@
+# Vendor firmware and driver files extracted from the original EZClient package: kept local only
+fw/
+vendor/
+__pycache__/

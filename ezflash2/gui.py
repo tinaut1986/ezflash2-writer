@@ -1,0 +1,418 @@
+"""EZ-Flash II Writer: desktop app (PySide6).
+
+All USB work runs in one worker thread; the UI polls the writer state while idle.
+"""
+import pathlib
+import sys
+import traceback
+
+from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QPalette
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from . import __version__, firmware, usbdev
+from .backup import BackupError, backup, export_items
+from .cart import EZCart, MIB
+
+CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
+
+STATE_TEXT = {
+    'absent': ('Grabador no conectado', 'Conecta el grabador EZ-Writer por USB.', '#7a7f87'),
+    'cold': ('Grabador sin firmware', 'Cargando el firmware…', '#d9a441'),
+    'cold-nofirmware': ('Falta el firmware', 'Indica el ZIP de EZClient o el archivo ezwinit.sys (solo una vez).',
+                        '#d9a441'),
+    'cold-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0547:2131 con Zadig.', '#d9534f'),
+    'warm-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0548:1005 «EZ-Writer fujitsu» con Zadig.',
+                      '#d9534f'),
+    'warm': ('Grabador listo', '', '#3fb950'),
+}
+
+QSS = """
+QWidget { font-size: 10pt; }
+QFrame#card { background: palette(base); border: 1px solid palette(mid); border-radius: 10px; }
+QLabel#title { font-size: 13pt; font-weight: 600; }
+QLabel#muted { color: palette(placeholder-text); }
+QPushButton { padding: 6px 14px; border-radius: 6px; }
+QPushButton#primary { background: #2f81f7; color: white; border: none; font-weight: 600; }
+QPushButton#primary:disabled { background: palette(mid); color: palette(placeholder-text); }
+QProgressBar { border: none; border-radius: 4px; background: palette(mid); height: 8px; text-align: center; }
+QProgressBar::chunk { background: #2f81f7; border-radius: 4px; }
+QTableWidget { border: none; gridline-color: transparent; }
+QHeaderView::section { border: none; padding: 6px; font-weight: 600; background: palette(base); }
+"""
+
+
+def human(n):
+    return f'{n / MIB:.2f} MB' if n >= MIB else f'{n / 1024:.0f} KB'
+
+
+class Worker(QObject):
+    """Runs one job at a time on its own thread."""
+    progress = Signal(int, int, str)
+    finished = Signal(str, object)      # job name, result
+    failed = Signal(str, str)           # job name, message
+    log = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    @Slot(str, object)
+    def run(self, job, arg):
+        self._cancel = False
+        try:
+            result = getattr(self, 'job_' + job)(arg)
+            self.finished.emit(job, result)
+        except BackupError as e:
+            self.failed.emit(job, str(e))
+        except Exception as e:  # noqa: BLE001
+            self.log.emit(traceback.format_exc())
+            self.failed.emit(job, f'{type(e).__name__}: {e}')
+
+    def _prog(self, done, total, phase):
+        self.progress.emit(int(done * 1000 / max(total, 1)), 1000, phase)
+
+    # jobs ----------------------------------------------------------------------------------
+    def job_state(self, _):
+        return usbdev.state()
+
+    def job_wake(self, _):
+        recs = firmware.load_stored()
+        st = usbdev.ensure_warm(recs)
+        if st == 'warm':
+            self.log.emit('Firmware cargado: el grabador aparece como 0548:1005.')
+        return st
+
+    def job_scan(self, _):
+        with EZCart() as c:
+            if not c.present:
+                return {'present': False, 'items': []}
+            return {'present': True, 'items': c.items()}
+
+    def job_backup(self, out_dir):
+        return backup(out_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel)
+
+    def job_export(self, arg):
+        items, out_dir = arg
+        return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel)
+
+
+class MainWindow(QMainWindow):
+    request = Signal(str, object)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f'EZ-Flash II Writer {__version__}')
+        self.resize(900, 620)
+        self.settings = QSettings('EZFlash2Writer', 'app')
+        self.busy = False
+        self.state = None
+        self.items = []
+
+        self.thread = QThread(self)
+        self.worker = Worker()
+        self.worker.moveToThread(self.thread)
+        self.request.connect(self.worker.run)
+        self.worker.progress.connect(self.on_progress)
+        self.worker.finished.connect(self.on_finished)
+        self.worker.failed.connect(self.on_failed)
+        self.worker.log.connect(self.append_log)
+        self.thread.start()
+
+        self._build()
+        self.poll = QTimer(self, interval=1500, timeout=self.poll_state)
+        self.poll.start()
+        self.poll_state()
+
+    # --- UI ----------------------------------------------------------------------------------
+    def _card(self):
+        f = QFrame(objectName='card')
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(16, 14, 16, 14)
+        return f, lay
+
+    def _build(self):
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(12)
+
+        # device card
+        dev, dl = self._card()
+        row = QHBoxLayout()
+        self.dot = QLabel('●')
+        self.dot.setFont(QFont(self.font().family(), 16))
+        txt = QVBoxLayout()
+        self.dev_title = QLabel('…', objectName='title')
+        self.dev_detail = QLabel('', objectName='muted')
+        self.dev_detail.setWordWrap(True)
+        txt.addWidget(self.dev_title)
+        txt.addWidget(self.dev_detail)
+        self.fw_btn = QPushButton('Elegir firmware…', clicked=self.choose_firmware)
+        self.zadig_btn = QPushButton('Abrir web de Zadig', clicked=lambda: QDesktopServices.openUrl(
+            QUrl('https://zadig.akeo.ie/')))
+        row.addWidget(self.dot)
+        row.addLayout(txt, 1)
+        row.addWidget(self.fw_btn)
+        row.addWidget(self.zadig_btn)
+        dl.addLayout(row)
+        outer.addWidget(dev)
+
+        # cart card
+        cart, cl = self._card()
+        head = QHBoxLayout()
+        cv = QVBoxLayout()
+        self.cart_title = QLabel('Tarjeta', objectName='title')
+        self.cart_detail = QLabel('Sin leer', objectName='muted')
+        cv.addWidget(self.cart_title)
+        cv.addWidget(self.cart_detail)
+        head.addLayout(cv, 1)
+        self.scan_btn = QPushButton('Leer tarjeta', clicked=self.scan)
+        self.export_btn = QPushButton('Exportar seleccionados…', clicked=self.export)
+        self.backup_btn = QPushButton('Copia de seguridad completa…', objectName='primary', clicked=self.do_backup)
+        for b in (self.scan_btn, self.export_btn, self.backup_btn):
+            head.addWidget(b)
+        cl.addLayout(head)
+        self.usage = QProgressBar(textVisible=False, maximum=CART_BYTES // 1024)
+        cl.addWidget(self.usage)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(['Título', 'Código', 'Tamaño', 'Posición', 'Cabecera'])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for i in range(1, 5):
+            self.table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.itemSelectionChanged.connect(self.update_buttons)
+
+        self.log = QPlainTextEdit(readOnly=True)
+        self.log.setMaximumBlockCount(2000)
+        self.log.setPlaceholderText('Registro')
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(self.table)
+        split.addWidget(self.log)
+        split.setSizes([400, 120])
+        cl.addWidget(split, 1)
+        outer.addWidget(cart, 1)
+
+        # progress row
+        pr = QHBoxLayout()
+        self.phase = QLabel('', objectName='muted')
+        self.bar = QProgressBar(maximum=1000, textVisible=False)
+        self.cancel_btn = QPushButton('Cancelar', clicked=self.worker.cancel)
+        pr.addWidget(self.phase)
+        pr.addWidget(self.bar, 1)
+        pr.addWidget(self.cancel_btn)
+        outer.addLayout(pr)
+        self.set_progress_visible(False)
+
+        self.setCentralWidget(root)
+        about = QAction('Acerca de', self, triggered=self.about)
+        self.menuBar().addAction(about)
+        self.update_buttons()
+
+    def set_progress_visible(self, on):
+        for w in (self.phase, self.bar, self.cancel_btn):
+            w.setVisible(on)
+
+    def append_log(self, text):
+        self.log.appendPlainText(text.rstrip())
+
+    def update_buttons(self):
+        ready = self.state == 'warm' and not self.busy
+        self.scan_btn.setEnabled(ready)
+        self.backup_btn.setEnabled(ready)
+        self.export_btn.setEnabled(ready and bool(self.table.selectionModel().selectedRows()))
+        self.fw_btn.setVisible(self.state == 'cold-nofirmware')
+        self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
+
+    def show_state(self, st):
+        changed = st != self.state
+        self.state = st
+        title, detail, color = STATE_TEXT.get(st, (st, '', '#7a7f87'))
+        self.dev_title.setText(title)
+        self.dev_detail.setText(detail or 'EZ-Writer (USTC / «EZ-Writer fujitsu») conectado.')
+        self.dot.setStyleSheet(f'color: {color};')
+        if changed:
+            self.append_log(f'Estado del grabador: {title}.')
+            if st != 'warm':
+                self.items = []
+                self.fill_table()
+                self.cart_detail.setText('Sin leer')
+        self.update_buttons()
+        if changed and st == 'warm':
+            self.scan()
+
+    # --- jobs ----------------------------------------------------------------------------------
+    def start(self, job, arg=None, progress=False):
+        self.busy = True
+        self.set_progress_visible(progress)
+        self.bar.setValue(0)
+        self.update_buttons()
+        self.request.emit(job, arg)
+
+    def poll_state(self):
+        if not self.busy:
+            self.start('state')
+
+    def on_progress(self, v, m, phase):
+        self.bar.setMaximum(m)
+        self.bar.setValue(v)
+        self.phase.setText(phase)
+
+    def on_finished(self, job, result):
+        self.busy = False
+        self.set_progress_visible(False)
+        if job == 'state':
+            if result == 'cold':
+                self.show_state('cold')
+                self.start('wake')
+                return
+            self.show_state(result)
+        elif job == 'wake':
+            self.show_state(result)
+        elif job == 'scan':
+            self.items = result['items']
+            self.fill_table()
+            if not result['present']:
+                self.cart_title.setText('Tarjeta')
+                self.cart_detail.setText('No responde como una EZ-Flash II. ¿Está bien insertada? '
+                                         'Si se lee mal, limpia los contactos con alcohol isopropílico.')
+            else:
+                used = sum(it.size for it in self.items)
+                self.cart_title.setText('EZ-Flash II · 256 Mbit')
+                self.cart_detail.setText(f'{len(self.items)} elementos · {human(used)} usados de '
+                                         f'{human(CART_BYTES)} · {human(CART_BYTES - used)} libres')
+                self.usage.setValue(used // 1024)
+            self.append_log(f'Tarjeta leída: {len(self.items)} elementos.')
+        elif job == 'backup':
+            self.append_log(f'Copia completa guardada en {result}')
+            self.done_box('Copia de seguridad hecha', f'Las dos lecturas coinciden.\n\n{result}', result)
+        elif job == 'export':
+            for p in result:
+                self.append_log(f'Exportado {p}')
+            if result:
+                self.done_box('Exportación hecha', '\n'.join(str(p) for p in result), result[0].parent)
+        self.update_buttons()
+
+    def on_failed(self, job, msg):
+        self.busy = False
+        self.set_progress_visible(False)
+        self.append_log(f'Error ({job}): {msg}')
+        if job not in ('state',):
+            QMessageBox.warning(self, 'No se pudo completar', msg)
+        self.update_buttons()
+
+    def done_box(self, title, text, folder):
+        box = QMessageBox(QMessageBox.Information, title, text, parent=self)
+        open_btn = box.addButton('Abrir carpeta', QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def fill_table(self):
+        self.table.setRowCount(len(self.items))
+        for r, it in enumerate(self.items):
+            cells = [it.title or '(sin título)', it.code, human(it.size), f'0x{it.offset:07X}',
+                     'OK' if it.header_ok else 'Dañada']
+            for c, text in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                if c >= 1:
+                    cell.setTextAlignment(Qt.AlignCenter)
+                if c == 4 and not it.header_ok:
+                    cell.setForeground(QColor('#d9534f'))
+                self.table.setItem(r, c, cell)
+        if not self.items:
+            self.usage.setValue(0)
+
+    # --- actions -------------------------------------------------------------------------------
+    def last_dir(self):
+        return self.settings.value('last_dir', str(pathlib.Path.home() / 'Documents'))
+
+    def scan(self):
+        if self.state == 'warm' and not self.busy:
+            self.start('scan')
+
+    def do_backup(self):
+        d = QFileDialog.getExistingDirectory(self, 'Carpeta para la copia de seguridad', self.last_dir())
+        if d:
+            self.settings.setValue('last_dir', d)
+            self.append_log('Copia completa: 32 MB, dos lecturas comparadas (unos 6 minutos)…')
+            self.start('backup', d, progress=True)
+
+    def export(self):
+        rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        items = [self.items[r] for r in rows]
+        d = QFileDialog.getExistingDirectory(self, 'Carpeta para los juegos exportados', self.last_dir())
+        if d and items:
+            self.settings.setValue('last_dir', d)
+            self.start('export', (items, d), progress=True)
+
+    def choose_firmware(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'ZIP de EZClient o ezwinit.sys', str(pathlib.Path.home() / 'Downloads'),
+            'EZClient (*.zip ezwinit.sys);;Todos los archivos (*)')
+        if not path:
+            return
+        try:
+            recs = firmware.extract(path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, 'Firmware no encontrado', str(e))
+            return
+        firmware.save(recs)
+        self.append_log(f'Firmware extraído ({sum(len(d) for _, d in recs)} bytes) y guardado en '
+                        f'{firmware.stored_path()}')
+        self.state = None
+        self.poll_state()
+
+    def about(self):
+        QMessageBox.about(self, 'Acerca de', (
+            f'<b>EZ-Flash II Writer {__version__}</b><br>'
+            'Sustituto moderno de EZClient para el grabador USB de la EZ-Flash II.<br><br>'
+            'Protocolo reconstruido del firmware y de EZClient; secuencia de detección de '
+            'Free EZ Tool (GPLv2).<br>Esta versión solo lee: no borra ni graba la tarjeta.'))
+
+    def closeEvent(self, e):
+        self.poll.stop()
+        self.worker.cancel()
+        self.thread.quit()
+        self.thread.wait(3000)
+        super().closeEvent(e)
+
+
+def dark_palette(app):
+    app.setStyle('Fusion')
+    p = QPalette()
+    base, window, text = QColor(30, 32, 36), QColor(22, 24, 27), QColor(230, 232, 235)
+    for role, color in ((QPalette.Window, window), (QPalette.Base, base), (QPalette.AlternateBase, QColor(36, 38, 43)),
+                        (QPalette.Text, text), (QPalette.WindowText, text), (QPalette.Button, QColor(44, 47, 53)),
+                        (QPalette.ButtonText, text), (QPalette.Highlight, QColor(47, 129, 247)),
+                        (QPalette.HighlightedText, QColor(255, 255, 255)), (QPalette.Mid, QColor(55, 58, 64)),
+                        (QPalette.PlaceholderText, QColor(140, 145, 152)), (QPalette.ToolTipBase, base),
+                        (QPalette.ToolTipText, text)):
+        p.setColor(role, color)
+    app.setPalette(p)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName('EZ-Flash II Writer')
+    dark_palette(app)
+    app.setStyleSheet(QSS)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

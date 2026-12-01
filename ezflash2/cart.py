@@ -1,15 +1,56 @@
-"""EZ-Flash II (Power Star) cart access on top of ezw.Writer: detect, page select, item list.
+"""EZ-Flash II (Power Star) cart access on top of usbdev.Writer: detect, page select, item list.
 
 Sequences come from EZClient (static analysis) and Free EZ Tool's USB capture of it
-(data/freezetool_blocks.json). Read-only: no erase/program commands are sent.
+(freezetool_blocks.json). Read-only: no erase/program commands are sent.
 """
 import json
 import pathlib
-from ezw import Writer, EP_REPLY, MIB
+from dataclasses import dataclass
+from .usbdev import Writer, EP_REPLY, MIB
 
-BLOCKS = json.load(open(pathlib.Path(__file__).resolve().parent / 'data' / 'freezetool_blocks.json'))['blocks']
+BLOCKS = json.load(open(pathlib.Path(__file__).resolve().parent / 'freezetool_blocks.json'))['blocks']
 PAGE = 32 * MIB
 BLOCK = 32 * 1024  # loader list unit
+HEADER_LOGO = bytes.fromhex('24ffae51699aa2213d84820a84e409ad11248b98c0817f21a352be199309ce20')
+
+
+@dataclass
+class Item:
+    offset: int
+    size: int
+    title: str
+    code: str
+    last: bool
+    header_ok: bool
+
+
+def parse_header(off, h):
+    """Item from a 0xC0+ byte GBA header in the loader list, or None if there is no header."""
+    if h[0xB2] != 0x96:
+        return None
+    size = (h[0xB8] | h[0xB9] << 8) * BLOCK
+    title = h[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')
+    code = h[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace')
+    chk = (-sum(h[0xA0:0xBD]) - 0x19) & 0xFF
+    return Item(off, size, title, code, h[0xBE] != 0xCE or size == 0,
+                h[4:4 + len(HEADER_LOGO)] == HEADER_LOGO and chk == h[0xBD])
+
+
+def walk(read_header, limit=256):
+    out, off = [], 0
+    for _ in range(limit):
+        it = parse_header(off, read_header(off))
+        if it is None:
+            break
+        out.append(it)
+        if it.last:
+            break
+        off += it.size
+    return out
+
+
+def items_from_image(image):
+    return walk(lambda off: image[off:off + 256] if off + 256 <= len(image) else bytes(256))
 
 
 class EZCart:
@@ -49,7 +90,10 @@ class EZCart:
         return present
 
     def close(self):
-        self.w.cmd(b'\x06')
+        try:
+            self.w.cmd(b'\x06')
+        finally:
+            self.w.release()
 
     def __enter__(self):
         self.present = self.open()
@@ -79,19 +123,6 @@ class EZCart:
             n -= chunk
         return bytes(out)
 
-    def items(self, limit=200):
-        """Walk the EZLoader list: (offset, size, title, code, flag) per item."""
-        out = []
-        off = 0
-        for _ in range(limit):
-            h = self.read(off, 256)
-            if h[0xB2] != 0x96:  # GBA header fixed value
-                break
-            size = (h[0xB8] | h[0xB9] << 8) * BLOCK
-            title = h[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')
-            code = h[0xAC:0xB0].decode('ascii', 'replace')
-            out.append((off, size, title, code, h[0xBE]))
-            if h[0xBE] != 0xCE or size == 0:
-                break
-            off += size
-        return out
+    def items(self, limit=256):
+        """Walk the EZLoader list (see walk/parse_header)."""
+        return walk(lambda off: self.read(off, 256), limit)

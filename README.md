@@ -3,6 +3,25 @@
 A modern Windows 10/11 (64-bit) replacement for the EZ-Flash II USB writer software (EZClient v3.26),
 whose 32-bit unsigned drivers do not load on current Windows.
 
+## App (v0.1, read-only)
+
+![EZ-Flash II Writer](docs/img/app-0.1.png)
+
+- Detects the writer (no device / no driver / cold / ready) and loads its firmware by itself when it is plugged in.
+- The firmware is not shipped: the first time, point the app at your EZClient `.zip` (or `ezwinit.sys`); it is
+  extracted and kept in `%LOCALAPPDATA%\EZFlash2Writer`.
+- Reads the EZ-Flash II loader list (title, code, size, position, header check) and the used/free space.
+- Full backup (32 MB image read twice and compared, plus each item as `.gba` and a `contents.json` with hashes).
+- Export selected items (each read twice and compared).
+- Does not erase or write the cart yet.
+
+Setup (once): WinUSB on both `0547:2131` and `0548:1005` with [Zadig](https://zadig.akeo.ie/), then
+
+```
+pip install -r requirements.txt
+pythonw ezflash2_writer.pyw      (or: python -m ezflash2)
+```
+
 ## What the hardware is
 
 The writer uses an Anchor Chips / Cypress **EZ-USB AN2131** (an 8051 with USB) and has no EEPROM firmware.
@@ -28,9 +47,10 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `tools/load_fw.py` - uploads that firmware to the cold writer over WinUSB (pyusb + libusb-package). Tested: the device comes back as `0548:1005` "EZ-Writer fujitsu".
 - `tools/dis8051.py`, `tools/pe_dis.py`, `tools/pe_xrefs.py` - analysis helpers (8051 with EZ-USB register names; x86 PE).
 - `tools/read_header.py`, `tools/dump_rom.py` - read-only: GBA header check and full ROM dump (size probe, two passes compared).
-- `ezw.py` (writer), `ezcart.py` (EZ-Flash II: detect, pages, item list) - library.
+- `ezflash2/` - the package: `usbdev.py` (writer state, sessions, bus primitives), `firmware.py` (extract/upload),
+  `cart.py` (EZ-Flash II detect, pages, item list), `backup.py` (backup/export), `gui.py` (the app).
 - `tools/ez_probe.py`, `tools/ez_dump.py` - EZ-Flash detect/header check and full dump + per-item split.
-- `data/freezetool_blocks.json` - EZClient command blocks captured by Free EZ Tool (GPLv2).
+- `ezflash2/freezetool_blocks.json` - EZClient command blocks captured by Free EZ Tool (GPLv2).
 - `docs/protocol.md` - the USB protocol as far as it is known.
 
 ## Plan

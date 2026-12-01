@@ -1,13 +1,13 @@
 """Replay EZClient's cart-detect + read-setup sequence (from Free EZ Tool's capture) and read the
-start of the EZ-Flash. No erase/program commands: see data/freezetool_blocks.json.
+start of the EZ-Flash. No erase/program commands: see ezflash2/freezetool_blocks.json.
 """
 import json
 import pathlib
 import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from ezw import Writer, EP_REPLY
+from ezflash2.usbdev import Writer, EP_REPLY
 
-B = json.load(open(pathlib.Path(__file__).resolve().parent.parent / 'data' / 'freezetool_blocks.json'))['blocks']
+B = json.load(open(pathlib.Path(__file__).resolve().parent.parent / 'ezflash2' / 'freezetool_blocks.json'))['blocks']
 w = Writer()
 
 

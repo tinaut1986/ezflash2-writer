@@ -2,7 +2,7 @@
 
 Order of work, so that a failure never leaves a broken list:
   1. erase the free blocks the game needs and program the game (with its list header fields);
-  2. add its menu name in the loader's name table (only clears bits of FF bytes);
+  2. add its menu name in the loader's name table and clear its password entry (only clears bits);
   3. link it: the previous last item's 0xBE goes from 0xCF to 0xCE (clears one bit).
 Until step 3 the loader still sees the old list. Every step is read back and verified.
 """
@@ -78,6 +78,21 @@ def prepare(rom, name):
                         img[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace'), clean, label, len(rom))
 
 
+PW_PTR_TABLE = 0x7308        # EZLoader: magic/pointer pairs; +0x10 magic 0xAB3D4562, +0x14 password table
+PW_MAGIC = 0xAB3D4562
+
+
+def password_table(cart):
+    """Offset of the EZLoader's per-game password table (8 bytes per game, all 0 = no password).
+    Entries left FF make the EZLoader ask for a password when the game is started."""
+    t = cart.read(PW_PTR_TABLE, 64)
+    magic = int.from_bytes(t[0x10:0x14], 'little')
+    ptr = int.from_bytes(t[0x14:0x18], 'little')
+    if magic != PW_MAGIC or not 0x08000000 <= ptr < 0x08000000 + 0x18000:
+        raise AddGameError('No reconozco la tabla de contraseñas de este EZLoader.')
+    return ptr - 0x08000000
+
+
 @dataclass
 class Plan:
     start: int
@@ -86,6 +101,7 @@ class Plan:
     prev: object
     name_off: int
     name_record: bytes
+    pw_off: int
 
 
 def plan(cart, game, items):
@@ -110,7 +126,10 @@ def plan(cart, game, items):
     rec = bytes([0x18, len(game.name)]) + game.name.encode('ascii')
     if pos + len(rec) > len(table) or table[pos:pos + len(rec)] != b'\xff' * len(rec):
         raise AddGameError('No hay sitio libre en la tabla de nombres del EZLoader.')
-    return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec)
+    pw = password_table(cart) + (len(items) - 1) * 8   # games are numbered from 0, the loader is not counted
+    if cart.read(pw // 64 * 64, 64)[pw % 64:pw % 64 + 8] not in (b'\xff' * 8, b'\0' * 8):
+        raise AddGameError('La entrada de contraseña del juego nuevo no está libre.')
+    return Plan(start, len(game.image), blocks, last, NAME_TABLE + pos, rec, pw)
 
 
 def _program_bits(f, cart, off, new_bytes):
@@ -166,6 +185,7 @@ def append(cart, game, items, progress=None):
         if progress:
             progress(done, total, 'Verificando')
     _program_bits(f, cart, p.name_off, p.name_record)
+    _program_bits(f, cart, p.pw_off, b'\0' * 8)        # no password
     _program_bits(f, cart, p.prev.offset + 0xBE, b'\xce')
     h = cart.read(p.start, 256)
     it = parse_header(p.start, h)

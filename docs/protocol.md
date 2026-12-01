@@ -1,7 +1,7 @@
 # EZ-Writer USB protocol (EZ-Flash II, firmware from ezwinit.sys / EZClient v3.26)
 
 Status: worked out from static analysis (8051 firmware + EZClient.exe). Confirmed on hardware (2026-12-01):
-sessions (0x05/0x06) and ROM reads (0x01), chained at ~187 KiB/s, on a Super Mario Advance (AAME01) cart.
+sessions (0x05/0x06) and ROM reads (0x01), chained at ~187 KiB/s, on a Super Mario Advance (AMAE01) cart.
 
 ## Transport
 
@@ -78,5 +78,5 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 ## Still open
 
 - Exact meaning of `0x09C40000` / `0x09C00000`, and page numbering for the 4 x 32 MB pages.
-- Commands 0x06, 0x14, 0x1F-0x21 and the 0x02 sub-modes in detail (only needed for writing).
+- Commands 0x20, 0x21 and the 0x02 sub-modes in detail (only needed for writing).
 - Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

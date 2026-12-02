@@ -2,6 +2,7 @@
 
 All USB work runs in one worker thread; the UI polls the writer state while idle.
 """
+import html
 import pathlib
 import sys
 import time
@@ -17,7 +18,7 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QPai
                            QPalette, QPixmap)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu,
-    QInputDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
+    QInputDialog, QMessageBox, QSizePolicy, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
     QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -537,14 +538,12 @@ class MainWindow(QMainWindow):
         txt.addWidget(self.dev_title)
         txt.addWidget(self.dev_detail)
         self.fw_btn = QPushButton(tr('Elegir firmware…'), clicked=self.choose_firmware)
-        self.settings_btn = QPushButton(tr('Ajustes…'), clicked=self.open_settings)
         self.zadig_btn = QPushButton(tr('Abrir web de Zadig'), clicked=lambda: QDesktopServices.openUrl(
             QUrl('https://zadig.akeo.ie/')))
         row.addWidget(self.dot)
         row.addLayout(txt, 1)
         row.addWidget(self.fw_btn)
         row.addWidget(self.zadig_btn)
-        row.addWidget(self.settings_btn)
         dl.addLayout(row)
         outer.addWidget(dev)
 
@@ -557,29 +556,44 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.cart_title)
         cv.addWidget(self.cart_detail)
         head.addLayout(cv, 1)
+        # the everyday actions; the occasional ones go in the Herramientas menu
         self.scan_btn = QPushButton(tr('Leer tarjeta'), clicked=self.scan)
-        self.contacts_btn = QPushButton(tr('Comprobar contactos'), clicked=self.check_contacts)
-        self.export_btn = QPushButton(tr('Exportar seleccionados…'), clicked=self.export)
-        self.backup_btn = QPushButton(tr('Copia de seguridad completa…'), objectName='primary', clicked=self.do_backup)
-        for b in (self.contacts_btn, self.scan_btn, self.export_btn, self.backup_btn):
+        tools = QMenu(self)
+        tools.setToolTipsVisible(True)
+        self.backup_act = tools.addAction(tr('Copia de seguridad completa…'), self.do_backup)
+        self.restore_act = tools.addAction(tr('Restaurar instantánea…'), self.restore)
+        tools.addSeparator()
+        self.compact_act = tools.addAction(tr('Compactar…'), self.compact)
+        self.compact_act.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
+        self.contacts_act = tools.addAction(tr('Comprobar contactos'), self.check_contacts)
+        tools.addSeparator()
+        tools.addAction(tr('Abrir la carpeta de instantáneas'),
+                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.snap_dir()))))
+        self.tools_btn = QPushButton(tr('Herramientas'))
+        self.tools_btn.setMenu(tools)
+        self.add_btn = QPushButton(tr('Añadir juego…'), objectName='primary', clicked=self.add_game)
+        for b in (self.scan_btn, self.tools_btn, self.add_btn):
             head.addWidget(b)
         cl.addLayout(head)
-        edit_row = QHBoxLayout()
-        self.add_btn = QPushButton(tr('Añadir juego…'), clicked=self.add_game)
-        self.remove_btn = QPushButton(tr('Quitar seleccionado…'), objectName='danger', clicked=self.remove_selected)
-        self.compact_btn = QPushButton(tr('Compactar…'), clicked=self.compact)
-        self.compact_btn.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
-        self.restore_btn = QPushButton(tr('Restaurar instantánea…'), clicked=self.restore)
-        self.snap_label = QLabel('', objectName='muted')
-        edit_row.addWidget(self.add_btn)
-        edit_row.addWidget(self.remove_btn)
-        edit_row.addWidget(self.compact_btn)
-        edit_row.addWidget(self.restore_btn)
-        edit_row.addStretch(1)
-        edit_row.addWidget(self.snap_label)
-        cl.addLayout(edit_row)
         self.usage = UsageBar(CART_BYTES)
         cl.addWidget(self.usage)
+        # what can be done with the selected row(s): always there, so the table does not jump
+        sel_row = QWidget()
+        sel = QHBoxLayout(sel_row)
+        sel.setContentsMargins(0, 0, 0, 0)
+        self.sel_label = QLabel('', objectName='muted')
+        self.sel_label.setTextFormat(Qt.RichText)
+        self.sel_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        sel.addWidget(self.sel_label, 1)
+        self.export_btn = QPushButton(tr('Exportar ROM…'), clicked=self.export)
+        self.save_export_btn = QPushButton(tr('Exportar partida…'), clicked=self.export_save)
+        self.save_import_btn = QPushButton(tr('Importar partida…'), clicked=self.import_save)
+        self.remove_btn = QPushButton(tr('Quitar…'), objectName='danger', clicked=self.remove_selected)
+        self.sel_buttons = (self.export_btn, self.save_export_btn, self.save_import_btn, self.remove_btn)
+        for b in self.sel_buttons:
+            sel.addWidget(b)
+        sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
+        cl.addWidget(sel_row)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
                                               tr('Posición'), tr('Cabecera')])
@@ -620,6 +634,8 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
 
         self.setCentralWidget(root)
+        self.snap_label = QLabel('', objectName='muted')
+        self.statusBar().addWidget(self.snap_label)
         self.menuBar().addAction(QAction(tr('Ajustes…'), self, triggered=self.open_settings))
         about = QAction(tr('Acerca de'), self, triggered=self.about)
         self.menuBar().addAction(about)
@@ -640,20 +656,49 @@ class MainWindow(QMainWindow):
     def update_buttons(self):
         ready = self.state == 'warm' and self.idle()   # the 1.5 s state poll must not blink the buttons
         self.scan_btn.setEnabled(ready)
-        self.contacts_btn.setEnabled(ready)
-        self.backup_btn.setEnabled(ready)
-        self.export_btn.setEnabled(ready and bool(self.table.selectionModel().selectedRows()))
-        listed = ready and len(self.items) >= 1
-        self.add_btn.setEnabled(listed)
-        sel = self.selected_row()
-        self.remove_btn.setEnabled(ready and sel is not None and sel >= 1 and not self.items[sel].is_gap)
-        self.compact_btn.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
-        self.restore_btn.setEnabled(ready)
+        self.tools_btn.setEnabled(ready)
+        self.contacts_act.setEnabled(ready)
+        self.backup_act.setEnabled(ready)
+        self.restore_act.setEnabled(ready)
+        self.compact_act.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
+        self.add_btn.setEnabled(ready and len(self.items) >= 1)
+        self.update_selection_bar(ready)
         n = len(edit.list_snapshots(self.snap_dir()))
         self.snap_label.setText(tr('Instantáneas: {n} de {keep} como máximo · {path}', n=n, keep=self.snap_keep(),
                                    path=self.snap_dir()))
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
+
+    def update_selection_bar(self, ready):
+        rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        rows = [r for r in rows if r < len(self.items)]
+        show = set()
+        if not rows:
+            text = tr('Selecciona un juego para ver lo que puedes hacer con él.') if self.items else ''
+        elif len(rows) > 1:
+            text = tr('{n} seleccionados', n=len(rows))
+            if any(r == 0 or not self.items[r].is_gap for r in rows):
+                show.add(self.export_btn)
+        else:
+            r = rows[0]
+            it = self.items[r]
+            if r == 0:
+                text = f'<b>{tr("Cargador")}</b> · {human(it.size)}'
+                show.add(self.export_btn)
+            elif it.is_gap:
+                text = f'<b>{tr("Hueco libre")}</b> · {human(it.size)}'
+            else:
+                text = (f'<b>{html.escape(self.game_name(r))}</b> · {html.escape(it.title)} {html.escape(it.code)}'
+                        f' · {human(it.size)}')
+                if it.save_units:
+                    text += ' · ' + tr('partida de {size}', size=human(it.save_units * saves.UNIT))
+                    show |= {self.save_export_btn, self.save_import_btn}
+                show |= {self.export_btn, self.remove_btn}
+        self.sel_label.setText(text)
+        self.export_btn.setText(tr('Exportar ROMs…') if len(rows) > 1 else tr('Exportar ROM…'))
+        for b in self.sel_buttons:
+            b.setVisible(b in show)
+            b.setEnabled(ready)
 
     def show_state(self, st):
         changed = st != self.state
@@ -989,8 +1034,8 @@ class MainWindow(QMainWindow):
         a = menu.addAction(tr('Importar partida…'), self.import_save)
         a.setEnabled(ready and game is not None)
         menu.addSeparator()
-        menu.addAction(self.export_btn.text(), self.export).setEnabled(self.export_btn.isEnabled())
-        menu.addAction(self.remove_btn.text(), self.remove_selected).setEnabled(self.remove_btn.isEnabled())
+        for b, slot in ((self.export_btn, self.export), (self.remove_btn, self.remove_selected)):
+            menu.addAction(b.text(), slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def export_save(self):

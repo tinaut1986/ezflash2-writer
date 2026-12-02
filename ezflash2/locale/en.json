@@ -61,10 +61,8 @@
   "Sin leer": "Not read",
   "Leer tarjeta": "Read cart",
   "Comprobar contactos": "Check contacts",
-  "Exportar seleccionados…": "Export selected…",
   "Copia de seguridad completa…": "Full backup…",
   "Añadir juego…": "Add game…",
-  "Quitar seleccionado…": "Remove selected…",
   "Restaurar instantánea…": "Restore snapshot…",
   "Registro": "Log",
   "Cancelar": "Cancel",
@@ -271,5 +269,14 @@
   "Comprobando la SRAM": "Checking the SRAM",
   "Instantánea de la SRAM": "Snapshot of the SRAM",
   "Leyendo la partida (1/2)": "Reading the save (1/2)",
-  "Leyendo la partida (2/2)": "Reading the save (2/2)"
+  "Leyendo la partida (2/2)": "Reading the save (2/2)",
+  "Abrir la carpeta de instantáneas": "Open the snapshot folder",
+  "Herramientas": "Tools",
+  "Exportar ROM…": "Export ROM…",
+  "Exportar ROMs…": "Export ROMs…",
+  "Quitar…": "Remove…",
+  "Selecciona un juego para ver lo que puedes hacer con él.": "Select a game to see what you can do with it.",
+  "{n} seleccionados": "{n} selected",
+  "Cargador": "Loader",
+  "partida de {size}": "{size} save"
 }

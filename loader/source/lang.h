@@ -22,6 +22,9 @@ enum {
     T_TIME_SAVED,
     T_LANG_SAVED,
     T_NOT_KEPT,
+    T_THEME,
+    T_LIGHT,
+    T_DARK,
     T_NO_CLOCK,
     T_COUNT
 };

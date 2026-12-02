@@ -48,25 +48,31 @@ static int coverage(int px, int py, int cx, int cy, int r) {
 }
 
 void gfx_init(void) {
-    REG_BLD_CNT = 0x04 | 0x20 | 0x80;      // lighten BG2 and the backdrop (fade from/to white)
-    REG_BLD_Y = 16;                        // white while the first screen is drawn
+    REG_BLD_Y = 16;                        // fully faded while the first screen is drawn
+    gfx_theme(0);
     SetMode(MODE_3 | BG2_ON);
-    // light: the GBA screen has no backlight, so the menu is dark text on near white. White at the top to
-    // a pale blue-grey at the bottom; 15-bit colour has few shades here, so the gradient
-    // is dithered with a 4x4 Bayer matrix (8-bit channels, +0-7 before dropping the low 3 bits)
-    static const u8 bayer[4][4] = {{0, 4, 1, 5}, {6, 2, 7, 3}, {1, 5, 0, 4}, {7, 3, 6, 2}};
-    for (int y = 0; y < SCREEN_H; y++) {
-        int r = 244 + (212 - 244) * y / (SCREEN_H - 1);
-        int g = 246 + (220 - 246) * y / (SCREEN_H - 1);
-        int b = 248 + (234 - 248) * y / (SCREEN_H - 1);
-        for (int x = 0; x < 4; x++) {
-            int d = bayer[y & 3][x];
-            bg_row[y][x] = RGB(r + d, g + d, b + d);
-        }
-    }
     for (int j = 0; j < RADIUS; j++)
         for (int i = 0; i < RADIUS; i++)
             corner[j][i] = coverage(8 * i, 8 * j, 8 * RADIUS, 8 * RADIUS, 8 * RADIUS);
+}
+
+// Light: the GBA screen has no backlight, so the menu is dark text on near white, white at the top to a pale
+// blue-grey at the bottom, fading from and to white. Dark (for backlit screens): deep blue-grey, fading from and
+// to black. 15-bit colour has few shades in a gradient this soft, so it is dithered with a 4x4 Bayer matrix
+// (8-bit channels, +0-7 before dropping the low 3 bits).
+void gfx_theme(int dark) {
+    static const u8 bayer[4][4] = {{0, 4, 1, 5}, {6, 2, 7, 3}, {1, 5, 0, 4}, {7, 3, 6, 2}};
+    static const u8 grad[2][2][3] = {{{244, 246, 248}, {212, 220, 234}}, {{36, 40, 50}, {18, 20, 26}}};
+    const u8 *a = grad[dark][0], *b = grad[dark][1];
+    for (int y = 0; y < SCREEN_H; y++) {
+        int c[3];
+        for (int k = 0; k < 3; k++) c[k] = a[k] + (b[k] - a[k]) * y / (SCREEN_H - 1);
+        for (int x = 0; x < 4; x++) {
+            int d = bayer[y & 3][x];
+            bg_row[y][x] = RGB(c[0] + d, c[1] + d, c[2] + d);
+        }
+    }
+    REG_BLD_CNT = 0x04 | 0x20 | (dark ? 0xC0 : 0x80);  // BG2 and the backdrop: darken or lighten
 }
 
 void gfx_bg(int x, int y, int w, int h) {

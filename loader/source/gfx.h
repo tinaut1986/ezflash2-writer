@@ -9,7 +9,8 @@
 #define SCREEN_H 160
 #define RGB(r, g, b) ((u16)(((r) >> 3) | (((g) >> 3) << 5) | (((b) >> 3) << 10)))
 
-void gfx_init(void);                                         // mode 3, screen black until gfx_fade_in
+void gfx_init(void);                                         // mode 3, screen faded out until gfx_fade_in
+void gfx_theme(int dark);                                    // background and fade of the light or dark theme
 void gfx_bg(int x, int y, int w, int h);                     // background gradient
 void gfx_rect(int x, int y, int w, int h, u16 c);
 void gfx_tint(int x, int y, int w, int h, u16 c, int a);     // blend c over the region, a = 0-16

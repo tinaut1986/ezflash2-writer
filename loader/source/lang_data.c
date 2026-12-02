@@ -24,6 +24,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Hora guardada.",
         "Idioma guardado.",
         "No se guarda: la SRAM est\xe1"" llena.",
+        "Tema",
+        "Claro",
+        "Oscuro",
         "Sin reloj",
     },
     {   // en
@@ -46,6 +49,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Time saved.",
         "Language saved.",
         "Not kept: the SRAM is full.",
+        "Theme",
+        "Light",
+        "Dark",
         "No clock",
     },
     {   // fr
@@ -68,6 +74,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Heure enregistr\xe9""e.",
         "Langue enregistr\xe9""e.",
         "Non conserv\xe9"" : SRAM pleine.",
+        "Th\xe8""me",
+        "Clair",
+        "Sombre",
         "Pas d'horloge",
     },
     {   // de
@@ -90,6 +99,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Uhrzeit gespeichert.",
         "Sprache gespeichert.",
         "Nicht gespeichert: SRAM voll.",
+        "Design",
+        "Hell",
+        "Dunkel",
         "Keine Uhr",
     },
     {   // it
@@ -112,6 +124,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Ora salvata.",
         "Lingua salvata.",
         "Non salvato: SRAM piena.",
+        "Tema",
+        "Chiaro",
+        "Scuro",
         "Nessun orologio",
     },
     {   // pt
@@ -134,6 +149,9 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Hora salva.",
         "Idioma salvo.",
         "N\xe3""o salvo: a SRAM est\xe1"" cheia.",
+        "Tema",
+        "Claro",
+        "Escuro",
         "Sem rel\xf3""gio",
     },
 };

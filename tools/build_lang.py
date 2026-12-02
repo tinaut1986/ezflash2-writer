@@ -42,6 +42,9 @@ TEXTS = {
                    'Lingua salvata.', 'Idioma salvo.'],
     'NOT_KEPT': ['No se guarda: la SRAM está llena.', 'Not kept: the SRAM is full.', 'Non conservé : SRAM pleine.',
                  'Nicht gespeichert: SRAM voll.', 'Non salvato: SRAM piena.', 'Não salvo: a SRAM está cheia.'],
+    'THEME': ['Tema', 'Theme', 'Thème', 'Design', 'Tema', 'Tema'],
+    'LIGHT': ['Claro', 'Light', 'Clair', 'Hell', 'Chiaro', 'Claro'],
+    'DARK': ['Oscuro', 'Dark', 'Sombre', 'Dunkel', 'Scuro', 'Escuro'],
     'NO_CLOCK': ['Sin reloj', 'No clock', "Pas d'horloge", 'Keine Uhr', 'Nessun orologio', 'Sem relógio'],
 }
 

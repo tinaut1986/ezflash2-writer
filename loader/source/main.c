@@ -25,13 +25,28 @@
 #define BAR_X    233                    // scroll bar
 #define FOOT_Y   143
 
-#define C_TEXT   RGB(20, 24, 40)
-#define C_DIM    RGB(78, 86, 110)
-#define C_WHITE  RGB(255, 255, 255)
-#define C_ACCENT RGB(26, 82, 200)
-#define C_TITLE  RGB(16, 50, 140)
-#define C_SEL2   RGB(214, 226, 255)     // secondary text on the selection
-#define C_KEY    RGB(110, 118, 140)     // the SELECT key badge
+// colours of the current theme (apply_theme)
+static u16 C_TEXT, C_DIM, C_WHITE, C_ACCENT, C_TITLE, C_SEL2, C_KEY;
+static int dark;                        // 0 light (for the GBA's unlit screen), 1 dark
+
+static void apply_theme(void) {
+    gfx_theme(dark);
+    C_WHITE = RGB(255, 255, 255);
+    C_SEL2 = RGB(214, 226, 255);        // secondary text on the selection
+    if (dark) {
+        C_TEXT = RGB(226, 230, 240);
+        C_DIM = RGB(140, 148, 170);
+        C_ACCENT = RGB(52, 112, 230);
+        C_TITLE = RGB(130, 175, 255);
+        C_KEY = RGB(90, 98, 122);
+    } else {
+        C_TEXT = RGB(20, 24, 40);
+        C_DIM = RGB(78, 86, 110);
+        C_ACCENT = RGB(26, 82, 200);
+        C_TITLE = RGB(16, 50, 140);
+        C_KEY = RGB(110, 118, 140);     // the SELECT key badge
+    }
+}
 
 int lang = 1;                           // English until the settings say otherwise
 static Item items[MAX_ITEMS];
@@ -404,7 +419,7 @@ static void lang_screen(void) {
             return;
         }
         if (d & KEY_A) {
-            int kept = settings_save(lang, save_units_used);
+            int kept = settings_save(lang, dark, save_units_used);
             footer_text(kept ? L(LANG_SAVED) : L(NOT_KEPT), C_ACCENT);
             gfx_present();
             wait_frames(kept ? 45 : 110);
@@ -437,6 +452,7 @@ static void draw_settings(int cur) {
     }
     draw_menu_row(0, cur == 0, L(DATETIME), when);
     draw_menu_row(1, cur == 1, L(LANGUAGE), lang_names[lang]);
+    draw_menu_row(2, cur == 2, L(THEME), dark ? L(DARK) : L(LIGHT));
     footer_text(L(CHOOSE_BACK), C_TEXT);
 }
 
@@ -450,14 +466,30 @@ static void settings_screen(void) {
         u16 k = keysDownRepeat(), d = keysDown();
         if (d & (KEY_B | KEY_SELECT)) return;
         if (d & KEY_A) {
-            if (cur == 0) clock_screen();
-            else lang_screen();
+            if (cur == 0) {
+                clock_screen();
+            } else if (cur == 1) {
+                lang_screen();
+            } else {                            // the theme changes straight away and is kept
+                dark ^= 1;
+                apply_theme();
+                draw_settings(cur);
+                if (!settings_save(lang, dark, save_units_used)) {
+                    footer_text(L(NOT_KEPT), C_ACCENT);
+                    gfx_present();
+                    wait_frames(110);
+                }
+            }
             draw_settings(cur);
             gfx_present();
             continue;
         }
-        if ((k & (KEY_UP | KEY_DOWN)) && has_clock) {
-            cur ^= 1;
+        int n = (k & KEY_DOWN) ? 1 : (k & KEY_UP) ? -1 : 0;
+        if (n) {
+            int first = has_clock ? 0 : 1;      // no clock: the date row cannot be chosen
+            cur += n;
+            if (cur > 2) cur = first;
+            if (cur < first) cur = 2;
             draw_settings(cur);
             gfx_present();
         }
@@ -469,8 +501,12 @@ int main(void) {
     irqEnable(IRQ_VBLANK);
     ez_show_cart_start();   // no-op in an emulator; on the cart, shows the list even if we were launched as an item
     gfx_init();
-    int stored;
-    if (settings_load(&stored) && stored >= 0 && stored < LANG_COUNT) lang = stored;
+    int stored, stored_dark;
+    if (settings_load(&stored, &stored_dark)) {
+        if (stored >= 0 && stored < LANG_COUNT) lang = stored;
+        dark = stored_dark;
+    }
+    apply_theme();
     has_clock = rtc_read(&now);
     int n = list_read(CART, CART_BYTES, items, MAX_ITEMS);
     for (int i = 1; i < n; i++) {

@@ -10,7 +10,7 @@ from .i18n import tr
 
 # --- snapshots -----------------------------------------------------------------------------------
 
-def snapshot(cart, blocks, out_dir, label, with_sram=False):
+def snapshot(cart, blocks, out_dir, label, with_sram=False, progress=None):
     """Save the given 128 KiB erase blocks (read twice and compared) so an edit can be undone; optionally
     the SRAM too (also read twice)."""
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
@@ -25,8 +25,10 @@ def snapshot(cart, blocks, out_dir, label, with_sram=False):
         (out / name).write_bytes(a)
         manifest['blocks'].append({'block': b, 'offset': b * ERASE, 'file': name})
     if with_sram:
-        s = cart.read_sram()
-        if s != cart.read_sram():
+        S, tell = cart.SRAM_BYTES, progress or (lambda *_: None)
+        phase = tr('Instantánea de la SRAM')
+        s = cart.read_sram(lambda n: tell(n, 2 * S, phase))
+        if s != cart.read_sram(lambda n: tell(S + n, 2 * S, phase)):
             raise AddGameError(tr('La SRAM no se ha leído igual dos veces; no se ha escrito nada.'))
         (out / 'sram.bin').write_bytes(s)
         manifest['sram'] = 'sram.bin'

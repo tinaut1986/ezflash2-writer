@@ -2,7 +2,7 @@
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from ezflash2.cart import items_from_image
-from ezflash2 import remove
+from ezflash2 import remove, savepatch
 from ezflash2.addgame import NAME_TABLE
 
 img = pathlib.Path(sys.argv[1]).read_bytes()
@@ -29,6 +29,16 @@ for i in range(1, len(items)):
         b = masked(img[ox.offset:ox.offset + ox.size], ox.offset)
         if ox is items[i - 1] and i == len(items) - 1:  # previous item became last: only 0xBE changes
             a = a[:0xBE] + a[0xBF:]; b = b[:0xBE] + b[0xBF:]
+        # a FLASH1M game with its save position in the code (savepatch.py): only those bytes may change,
+        # to the game's new save offset
+        sites = savepatch.base_sites(b)
+        if sites:
+            ks = [k for k, x in enumerate(new_items) if x is nx][0]
+            want = sum(remove.save_units_of(r.image, x) for x in new_items[1:ks])
+            assert all(a[s] == want for s in sites), (nx.title, i, 'save base')
+            a, b = bytearray(a), bytearray(b)
+            for s in sites:
+                a[s] = b[s] = 0
         assert a == b, (nx.title, i)
     nn = [x[2:].decode() for x in remove._records(r.image[NAME_TABLE:0x10000])]
     assert nn == [n for k, n in enumerate(names) if k != i - 1], nn

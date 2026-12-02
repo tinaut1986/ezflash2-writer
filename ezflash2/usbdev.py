@@ -120,6 +120,10 @@ class Writer:
 
     def read(self, off, n):
         """Sequential ROM read of n bytes (n multiple of 64) at byte offset off."""
+        if self.open_fw and n % PACKET == 0:
+            # the 01 stream never stops by itself: with the open firmware its leftover packets make the
+            # next read come back short (seen on hardware: 256, 64, 256, 64 bytes); the counted read ends
+            return self.read_counted(off, n)
         self.cmd([0x01] + self._a(off))
         return bytes(self.dev.read(EP_DATA_IN, n, timeout=60000))
 

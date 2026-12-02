@@ -14,6 +14,7 @@ from .addgame import NAME_TABLE, NAME_TABLE_END, AddGameError
 from .cart import walk
 from .flash import ERASE, rewrite_block
 from .i18n import tr
+from .savepatch import move_save
 
 SAVE_UNIT = 0x1000
 
@@ -72,6 +73,13 @@ def compose(image, items, i, pw_off, sram=None):
     # saves
     new_sram = None
     units = _save_units(image, it)
+    if units:
+        # later games' saves move down by `units`: FLASH1M games patched with their save position in the
+        # code (savepatch.py) must get the new position too
+        old_base = sum(_save_units(image, x) for x in items[1:i + 1])     # save offset of item i+1, now
+        for x in items[i + 1:]:
+            move_save(img, x.offset - it.size, x.size, old_base, old_base - units)
+            old_base += _save_units(image, x)
     if sram is not None and units:
         save_off = sum(_save_units(image, x) for x in items[1:i]) * SAVE_UNIT
         used = sum(_save_units(image, x) for x in items[1:]) * SAVE_UNIT

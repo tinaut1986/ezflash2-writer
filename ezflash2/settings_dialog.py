@@ -14,8 +14,8 @@ DEFAULTS = {
     'snap_keep': 10,
     'full_backup_before_edit': False,
     'check_updates': False,
-    # 'original' until the open firmware has been checked on hardware (tools/fw_check.py, issue #1)
-    'firmware': 'original',
+    # the open firmware (issue #1, checked on hardware with tools/fw_check.py and tools/fw_write_test.py)
+    'firmware': 'open',
     # replace the EZLoader with the project's own loader (loader/) the next time the cart is written
     'own_loader': True,
 }

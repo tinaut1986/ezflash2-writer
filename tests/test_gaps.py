@@ -3,7 +3,7 @@ Run: python tests/test_gaps.py cart.bin"""
 import pathlib
 import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from ezflash2 import addgame, gaps, remove  # noqa: E402
+from ezflash2 import addgame, gaps, remove, savepatch  # noqa: E402
 from ezflash2.addgame import NAME_TABLE, NAME_TABLE_END  # noqa: E402
 from ezflash2.cart import items_from_image  # noqa: E402
 
@@ -106,6 +106,11 @@ for k in [k for k, _ in gaps.gaps(it7)][::-1]:
     it7 = items_from_image(img7)
 check([x.title for x in it7] == ['EZLoader', small.title] + t0[2:], 'compacted: no gaps left')
 check(all(it7[k].offset == it7[k - 1].offset + it7[k - 1].size for k in range(1, len(it7))), 'contiguous')
-check(img7[it7[2].offset:it7[2].offset + it7[2].size] == base[pkm.offset:pkm.offset + pkm.size],
-      'moved game intact')
+moved = bytearray(img7[it7[2].offset:it7[2].offset + it7[2].size])
+orig = bytearray(base[pkm.offset:pkm.offset + pkm.size])
+sites = savepatch.base_sites(orig)          # FLASH1M save position in the code moves with the save
+check(all(moved[s] == units(img7, it7[1]) for s in sites), f'save position in the moved game updated ({len(sites)})')
+for s in sites:
+    moved[s] = orig[s] = 0
+check(moved == orig, 'moved game intact')
 print('all ok')

@@ -21,7 +21,7 @@ def line_errors(reads):
     """Per data line (D0..D15): how many logo halfwords had that bit wrong, over all reads."""
     errs = [0] * 16
     for r in reads:
-        got = r[4:4 + len(LOGO)]
+        got = r[4:4 + len(LOGO)].ljust(len(LOGO), b'\0')    # a short read counts as wrong bits
         for i in range(0, len(LOGO), 2):
             x = (got[i] | got[i + 1] << 8) ^ (LOGO[i] | LOGO[i + 1] << 8)
             for b in range(16):

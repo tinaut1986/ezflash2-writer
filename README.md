@@ -9,21 +9,32 @@ whose 32-bit unsigned drivers do not load on current Windows.
 
 - Detects the writer (no device / no driver / cold / ready) and loads its firmware by itself when it is plugged in.
 - Two writer firmwares (Settings > Advanced): the project's **open firmware** (`firmware/ezwriter.c`, shipped
-  as `ezflash2/ezwriter_open.hex`; still being tested on hardware, see issue #1) or the **original**, which is
-  not shipped: point the app at your EZClient `.zip` (or `ezwinit.sys`) once; it is extracted and kept in
-  `%LOCALAPPDATA%\EZFlash2Writer`. The original is the default until the open one has been checked.
+  as `ezflash2/ezwriter_open.hex`, the default; about 1.6x faster reads than the original) or the **original**,
+  which is not shipped: point the app at your EZClient `.zip` (or `ezwinit.sys`) once; it is extracted and kept
+  in `%LOCALAPPDATA%\EZFlash2Writer`.
 - Reads the EZ-Flash II loader list (title, code, size, position, header check) and the used/free space.
 - Full backup (32 MB image read twice and compared, plus each item as `.gba` and a `contents.json` with hashes).
 - Export selected items (each read twice and compared).
 - Spanish and English (Settings > Language, applied at the next start). Strings go through
   `ezflash2.i18n.tr`; a language is one `ezflash2/locale/<code>.json` (check it with `tools/i18n_keys.py`).
 - Contact test (data lines and high address lines), also run before every read or write.
-- **Add a game** to the end of the list (SRAM or no-save games; FLASH/EEPROM saves are refused for now)
-  and **remove any game**: later games move up to close the gap and their saves move with them in SRAM.
+- **Add a game** to the end of the list. Games that save with **FLASH or EEPROM** are patched to save in the
+  cart's battery SRAM (`ezflash2/savepatch.py`, routines in `loader/save_patch.s`): FLASH_V121-V126,
+  FLASH512_V130-V131, FLASH1M_V102-V103 (128 KiB, two banks through the SRAM window register) and
+  EEPROM_V120-V124 (V126 untried, V111 not supported). ROMs already patched for SRAM are kept as they are.
+  The save space (256 KiB) is checked before adding.
+- **Export / import a game's save** (right click on the game; `ezflash2/saves.py`): the game's area of the
+  SRAM as a `.sav` file, or a `.sav` written back into it (a smaller file is padded with FF; a snapshot of the
+  SRAM is taken first, and the write is checked against the whole SRAM before and after). SRAM and FLASH games
+  keep the chip's layout; games patched from EEPROM keep the 8-byte blocks byte-reversed (GBATA layout).
+- The usage bar outlines the selected games and fades the rest; clicking a part selects its row.
+- **Remove any game**: later games move up to close the gap and their saves move with them in SRAM.
   **Restore snapshot** undoes any edit.
 - **Free gaps**: removing a game leaves its space as a free gap (`ezflash2/gaps.py`): nothing after it moves, and
   a new game goes into the gap where it fits best. **Compact** moves the games together so the free space ends
   up at the end. Gaps show as empty space in the usage bar.
+  A FLASH1M game patched by EZClient has its save position in SRAM written into its code (`ezflash2/savepatch.py`);
+  when compacting moves that save, the position in the code is moved with it.
 - **Own loader** (Settings > Advanced, on by default): the next write replaces the EZLoader with the project's
   loader (`loader/`, `ezflash2/own_loader.gba`) as item 0, same size, so no game moves; it hides free gaps.
   A newer build of the loader replaces an older one the same way. The menu is drawn in bitmap mode with
@@ -73,9 +84,12 @@ The same package also covers EZ-Writer2 (`0547:2130` -> `0548:2105`, `ezwinit2.s
 - `tools/fw_check.py` - read-only comparison of the open firmware against the original on the same cart.
 - `tools/fw_write_test.py` - erase/program/SRAM test in free space, everything put back and verified.
 - `tools/build_loader.py`, `tools/build_gap_stub.py` - build the GBA loader and the free-gap stub (devkitARM).
+- `tools/build_save_patch.py` - builds the FLASH/EEPROM save routines (`ezflash2/save_patch.bin`).
 - `tools/build_font.py` - rasterizes the loader's fonts into `loader/source/font_data.c` (Pillow; the result is committed).
 - `tools/loader_preview.py` - a small cart image with made-up games and a gap, to look at the loader in mGBA.
-- `tests/test_gaps.py`, `tests/test_own_loader.py` - offline tests on a cart image.
+- `tests/test_gaps.py`, `tests/test_own_loader.py`, `tests/test_savepatch.py` - offline tests on a cart image;
+  `tests/test_save_patch_roms.py` - the save patch over a folder of ROMs.
+  `tests/test_saves.py` - save export/import helpers (no cart needed).
 
 ## Plan
 

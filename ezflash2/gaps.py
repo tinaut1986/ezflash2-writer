@@ -156,7 +156,8 @@ def plan_add(read, items, game, pw_off):
     units = _save_units(read, gap)
     recs, entries = _tables(read, items, pw_off)
     left = gap.size - size
-    img = bytearray(game.image)
+    from .addgame import placed_image                 # FLASH1M: its save position goes into its code
+    img = bytearray(placed_image(game, sum(_save_units(read, x) for x in items[1:k])))
     img[0xBA:0xBC] = (need_units if left else units).to_bytes(2, 'little')   # a full fit keeps all its saves
     img[0xBD] = (-sum(img[0xA0:0xBD]) - 0x19) & 0xFF
     img[0xBE] = 0xCE                                  # a gap is never the last item

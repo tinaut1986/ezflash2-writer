@@ -8,6 +8,7 @@ import time
 import pathlib
 from dataclasses import dataclass
 from .usbdev import Writer, EP_REPLY, MIB
+from .i18n import tr
 
 BLOCKS = json.load(open(pathlib.Path(__file__).resolve().parent / 'freezetool_blocks.json'))['blocks']
 PAGE = 32 * MIB
@@ -151,40 +152,74 @@ class EZCart:
     # --- SRAM (saves) ----------------------------------------------------------------------
     SRAM_BYTES = 256 * 1024     # 2 Mbit; the window register wraps at 0x40 (x 4 KiB)
 
-    def read_sram(self):
-        """Whole 256 KiB SRAM: 0x09C00000 = window start in 4 KiB units, then a 64 KiB byte read (cmd 0x03)."""
+    def read_sram(self, progress=None):
+        """Whole 256 KiB SRAM: 0x09C00000 = window start in 4 KiB units, then a 64 KiB byte read (cmd 0x03;
+        with the open firmware 16 KiB counted reads, so progress(bytes so far) is called more often)."""
         out = bytearray()
         try:
             for start in range(0, self.SRAM_BYTES, 0x10000):
                 self._reg(0xE0, start >> 12)
                 if self.w.open_fw:
-                    out += self.w.read_sram_counted(0, 0x10000)
+                    for a in range(0, 0x10000, 0x4000):
+                        out += self.w.read_sram_counted(a, 0x4000)
+                        if progress:
+                            progress(len(out))
                 else:
                     self.w.cmd([0x03, 0x00, 0x00])
                     out += bytes(self.w.dev.read(0x82, 0x10000, timeout=20000))
+                    if progress:
+                        progress(len(out))
         finally:
             self._reg(0xE0, 0)
         return bytes(out)
 
-    def write_sram(self, offset, data):
+    def write_sram(self, offset, data, progress=None):
         """Write bytes to SRAM at `offset` (4 KiB aligned, length a multiple of 64), in 32 KiB pieces:
-        window 0x09C00000 = piece offset / 4 KiB, command 04 00 00, data on EP 0x02. Verified by read-back."""
+        window 0x09C00000 = piece offset / 4 KiB, command 04 00 00, data on EP 0x02. Verified by read-back.
+        progress(done, total, phase) as the app's jobs use it."""
         if offset % 0x1000 or len(data) % 64 or offset + len(data) > self.SRAM_BYTES:
             raise ValueError('write_sram needs a 4 KiB aligned offset and a multiple of 64 bytes')
+        # A bad contact can corrupt the window register write, and then the piece (and its read-back)
+        # would go to another window. So: the whole SRAM is read first (twice), each window is checked
+        # against it before writing, and the whole SRAM is compared at the end.
+        S = self.SRAM_BYTES
+        total = 3 * S + 3 * len(data)       # two reads before, check + write + verify per piece, one after
+        tell = progress or (lambda *_: None)
+        reading, writing, checking = tr('Leyendo la SRAM'), tr('Escribiendo la partida'), tr('Comprobando la SRAM')
+        before = self.read_sram(lambda n: tell(n, total, reading))
+        if before != self.read_sram(lambda n: tell(S + n, total, reading)):
+            raise IOError('SRAM not read the same twice; nothing written')
         try:
             for o in range(0, len(data), 0x8000):
                 piece = data[o:o + 0x8000]
                 self._reg(0xE0, (offset + o) >> 12)
+                if self.w.open_fw:
+                    here = self.w.read_sram_counted(0, len(piece))
+                    if here != before[offset + o:offset + o + len(piece)]:
+                        raise IOError(f'SRAM window 0x{(offset + o) >> 12:02X} not selected; '
+                                      f'nothing written from 0x{offset + o:05X}')
                 self.w.cmd([0x04, 0x00, 0x00])
                 self.w.dev.write(0x02, piece, timeout=20000)
-                if not self.w.open_fw:      # the open firmware handles queued data before commands
-                    time.sleep(0.02)
-                self.w.cmd([0x03, 0x00, 0x00])
-                back = bytes(self.w.dev.read(0x82, len(piece), timeout=20000))
+                # Let the writer store the last packets first: with the paired EP2 buffers a command
+                # can overtake the last one, and the open firmware then restarts the SRAM address
+                # (seen on hardware: the read-back came out shifted and the next read too).
+                time.sleep(0.02)
+                if self.w.open_fw:
+                    # counted read: the 03 stream would keep going and its leftover packets would be
+                    # read back as the next piece
+                    back = self.w.read_sram_counted(0, len(piece))
+                else:
+                    self.w.cmd([0x03, 0x00, 0x00])
+                    back = bytes(self.w.dev.read(0x82, len(piece), timeout=20000))
                 if back != piece:
                     raise IOError(f'SRAM verify failed at 0x{offset + o:05X}')
+                tell(2 * S + 3 * (o + len(piece)), total, writing)
         finally:
             self._reg(0xE0, 0)
+        expected = before[:offset] + bytes(data) + before[offset + len(data):]
+        after = lambda n: tell(2 * S + 3 * len(data) + n, total, checking)   # noqa: E731
+        if self.read_sram(after) != expected and self.read_sram(after) != expected:
+            raise IOError('SRAM differs from what was expected after writing')
 
     def menu_names(self, count, table=0xFA00, end=0x10000):
         """EZLoader menu names (records 0x18 len text), one per game after the loader."""

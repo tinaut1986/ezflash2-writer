@@ -16,7 +16,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath,
                            QPalette, QPixmap)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu,
     QInputDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
     QToolTip, QVBoxLayout, QWidget,
 )
@@ -30,7 +30,7 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gaps, own_loader
+from . import gaps, own_loader, saves
 from .flash import ERASE
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
@@ -99,16 +99,25 @@ def human_amount(done, total):
 
 class UsageBar(QWidget):
     """Thin segmented bar: one segment per list item over the cart size, free space as the track.
-    Hover shows the part's name, size and share; the table's colour dots are its legend."""
+    Hover shows the part's name, size and share; the table's colour dots are its legend. The parts of the
+    selected rows are drawn full and outlined, the others faded; a click selects the part's row."""
     HEIGHT = 10
+    PAD = 3                  # room above and below for the selection outline
     GAP = 2
+    FADED = 0.35             # opacity of the parts that are not selected, while something is selected
+    part_clicked = Signal(int)      # list index, or -1 for the free space at the end
 
     def __init__(self, total):
         super().__init__()
         self.total = total
         self.parts = []          # (name, size, color)
-        self.setMinimumHeight(self.HEIGHT + 4)
+        self.selected = set()
+        self.setMinimumHeight(self.HEIGHT + 2 * self.PAD + 2)
         self.setMouseTracking(True)
+
+    def set_selected(self, indices):
+        self.selected = set(indices)
+        self.update()
 
     def set_parts(self, parts):
         """parts in cart order; a part with colour None is a free gap (drawn as empty track)."""
@@ -141,20 +150,46 @@ class UsageBar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         y = (self.height() - self.HEIGHT) / 2
+        rects = self._rects()
+        p.save()
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(0, y, self.width(), self.HEIGHT), self.HEIGHT / 2, self.HEIGHT / 2)
         p.setClipPath(clip)
         p.fillRect(QRectF(0, y, self.width(), self.HEIGHT), QColor(TRACK_COLOR))
         surface = self.palette().color(QPalette.Base)
-        for x, pw, _, _, color in self._rects():
+        dim = bool(self.selected & set(range(len(rects))))
+        for k, (x, pw, _, _, color) in enumerate(rects):
             if color is None:
                 continue                # free gap: the track shows through
-            p.fillRect(QRectF(x, y, pw, self.HEIGHT), QColor(color))
+            c = QColor(color)
+            if dim and k not in self.selected:
+                c.setAlphaF(self.FADED)
+            p.fillRect(QRectF(x, y, pw, self.HEIGHT), c)
             p.fillRect(QRectF(x + pw - self.GAP / 2, y, self.GAP, self.HEIGHT), surface)   # 2px surface gap
+        p.restore()
+        # outline of each selected part (gaps too), drawn outside the clip so it reaches past the bar
+        pen = QColor(self.palette().color(QPalette.Text))
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        for k, (x, pw, _, _, _) in enumerate(rects):
+            if k in self.selected:
+                r = QRectF(x + 0.5, y - self.PAD + 1.5, max(pw - self.GAP, 2), self.HEIGHT + 2 * self.PAD - 3)
+                p.drawRoundedRect(r, 3, 3)
         p.end()
+
+    def _index_at(self, x):
+        for k, (rx, pw, _, _, _) in enumerate(self._rects()):
+            if rx <= x < rx + pw:
+                return k
+        return -1
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.part_clicked.emit(self._index_at(e.position().x()))
 
     def mouseMoveEvent(self, e):
         x = e.position().x()
+        self.setCursor(Qt.PointingHandCursor if self._index_at(x) >= 0 else Qt.ArrowCursor)
         for rx, pw, name, size, color in self._rects():
             if rx <= x < rx + pw:
                 label = tr('Hueco libre') if color is None else name
@@ -403,6 +438,42 @@ class Worker(QObject):
         finally:
             c.close()
 
+    def _check_item(self, c, index, title):
+        items = c.items()
+        if not 1 <= index < len(items) or items[index].title != title:
+            raise BackupError(tr('La lista de la tarjeta ha cambiado; vuelve a leerla.'))
+        return items
+
+    def job_save_export(self, arg):
+        index, title, path = arg
+        self._prog(0, 1, tr('Leyendo la partida (1/2)'))
+        with EZCart() as c:
+            if not c.present:
+                raise BackupError(tr('La tarjeta no responde como una EZ-Flash II.'))
+            items = self._check_item(c, index, title)
+            S = c.SRAM_BYTES
+            sram = c.read_sram(lambda n: self._prog(n, 2 * S, tr('Leyendo la partida (1/2)')))
+            if sram != c.read_sram(lambda n: self._prog(S + n, 2 * S, tr('Leyendo la partida (2/2)'))):
+                raise BackupError(tr('La SRAM no se ha leído igual dos veces; no se ha guardado nada.'))
+        data = saves.export_bytes(sram, items, index)
+        pathlib.Path(path).write_bytes(data)
+        return {'path': path, 'size': len(data)}
+
+    def job_save_import(self, arg):
+        index, title, data, snap_dir = arg
+        c = self._open_for_write()
+        try:
+            items = self._check_item(c, index, title)
+            off, size = saves.save_area(items, index)
+            data = saves.fit_import(data, size)
+            snap = edit.snapshot(c, [], snap_dir, tr('antes de importar la partida de {name}', name=title),
+                                 with_sram=True, progress=self._prog)
+            self.log.emit(tr('Instantánea de la SRAM en {path}', path=snap))
+            c.write_sram(off, data, progress=self._prog)    # checked against the whole SRAM before and after
+            return {'title': title, 'snapshot': snap, 'size': size}
+        finally:
+            c.close()
+
     def job_restore(self, folder):
         c = self._open_for_write()
         try:
@@ -521,6 +592,10 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.itemSelectionChanged.connect(self.update_buttons)
+        self.table.itemSelectionChanged.connect(self.show_selection_in_bar)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.table_menu)
+        self.usage.part_clicked.connect(self.select_from_bar)
 
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setMaximumBlockCount(2000)
@@ -691,7 +766,7 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Exportado {path}', path=p))
             if result:
                 self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
-        if job in ('add', 'remove', 'compact'):   # only after a successful edit; failures keep everything
+        if job in ('add', 'remove', 'compact', 'save_import'):   # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
@@ -721,6 +796,14 @@ class MainWindow(QMainWindow):
                                     + extra + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
+        elif job == 'save_export':
+            self.append_log(tr('Partida exportada: {path} ({size} bytes)', path=result['path'], size=result['size']))
+            self.done_box(tr('Partida exportada'), result['path'], pathlib.Path(result['path']).parent)
+        elif job == 'save_import':
+            self.append_log(tr('Partida de «{name}» importada y verificada.', name=result['title']))
+            QMessageBox.information(self, tr('Partida importada'),
+                                    tr('La partida de «{name}» está escrita y verificada.', name=result['title'])
+                                    + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
         elif job == 'restore':
             self.append_log(tr('Instantánea restaurada ({n} bloque(s) regrabados).', n=result['changed']))
             QMessageBox.information(self, tr('Instantánea restaurada'),
@@ -772,6 +855,7 @@ class MainWindow(QMainWindow):
             name = tr('(cargador)') + ' EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
             parts.append((name, it.size, None if r > 0 and it.is_gap else item_color(r)))
         self.usage.set_parts(parts)
+        self.show_selection_in_bar()
 
     @staticmethod
     def swatch(color):
@@ -858,6 +942,11 @@ class MainWindow(QMainWindow):
             where = tr('Se colocará en un hueco libre de {size} (en {offset}):', size=human(gap.size),
                        offset=f'0x{gap.offset:07X}')
         elif end_free >= size:
+            try:
+                addgame.check_save_space(sum(it.save_units for it in self.items[1:]), units)
+            except AddGameError as e:
+                QMessageBox.warning(self, tr('No cabe'), str(e))
+                return
             where = tr('Se añadirá al final de la lista:')
         else:
             text = tr('Necesita {need} y quedan {free}.', need=human(size), free=human(end_free))
@@ -867,13 +956,95 @@ class MainWindow(QMainWindow):
             return
         msg = (where + '\n\n'
                + f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · '
-               + tr('partida: {save}', save=tr(game.save)) + '\n\n'
+               + tr('partida: {save}', save=tr(game.save))
+               + (' ' + tr('(adaptada para guardar en la SRAM de la tarjeta)') if game.patched else '') + '\n\n'
                + tr('Antes se guarda una instantánea de los bloques que se tocan en') + f'\n{self.snap_dir()}\n\n'
                + tr('¿Grabar?'))
         if QMessageBox.question(self, tr('Añadir juego'), msg) == QMessageBox.Yes:
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(tr('Añadiendo «{name}» ({size})…', name=game.name, size=human(len(game.image))))
             self.start('add', (game, self.snap_dir(), self.full_backup()), progress=True)
+
+    # --- context menu, saves, usage bar ----------------------------------------------------------
+    def game_name(self, r):
+        return self.names[r - 1] if 0 < r and r - 1 < len(self.names) else self.items[r].title
+
+    def save_row(self):
+        """The selected row if it is a game with a save in the SRAM, else None."""
+        r = self.selected_row()
+        if r is None or r == 0 or r >= len(self.items):
+            return None
+        it = self.items[r]
+        return r if not it.is_gap and it.save_units else None
+
+    def table_menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        if row >= 0 and row not in [i.row() for i in self.table.selectionModel().selectedRows()]:
+            self.table.selectRow(row)
+        ready = self.state == 'warm' and self.idle()
+        game = self.save_row()
+        menu = QMenu(self)
+        a = menu.addAction(tr('Exportar partida…'), self.export_save)
+        a.setEnabled(ready and game is not None)
+        a = menu.addAction(tr('Importar partida…'), self.import_save)
+        a.setEnabled(ready and game is not None)
+        menu.addSeparator()
+        menu.addAction(self.export_btn.text(), self.export).setEnabled(self.export_btn.isEnabled())
+        menu.addAction(self.remove_btn.text(), self.remove_selected).setEnabled(self.remove_btn.isEnabled())
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def export_save(self):
+        r = self.save_row()
+        if r is None:
+            return
+        name = self.game_name(r)
+        safe = ''.join(ch if ch.isalnum() or ch in ' -_.()' else '_' for ch in name).strip() or 'partida'
+        path, _ = QFileDialog.getSaveFileName(self, tr('Guardar la partida de «{name}»', name=name),
+                                              str(pathlib.Path(self.last_dir()) / f'{safe}.sav'),
+                                              tr('Partida') + ' (*.sav);;' + tr('Todos los archivos') + ' (*)')
+        if path:
+            self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+            self.start('save_export', (r, self.items[r].title, path), progress=True)
+
+    def import_save(self):
+        r = self.save_row()
+        if r is None:
+            return
+        name, it = self.game_name(r), self.items[r]
+        path, _ = QFileDialog.getOpenFileName(self, tr('Partida para «{name}»', name=name), self.last_dir(),
+                                              tr('Partida') + ' (*.sav *.srm *.bin);;' + tr('Todos los archivos')
+                                              + ' (*)')
+        if not path:
+            return
+        self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+        size = it.save_units * saves.UNIT
+        try:
+            data = pathlib.Path(path).read_bytes()
+            saves.fit_import(data, size)
+        except (OSError, AddGameError) as e:
+            QMessageBox.warning(self, tr('No se puede importar'), str(e))
+            return
+        note = ''
+        if len(data) < size:
+            note = tr('El archivo ({have} bytes) es menor que la partida del juego ({size} bytes): el resto queda '
+                      'vacío.', have=len(data), size=size) + '\n\n'
+        msg = (tr('La partida de «{name}» que hay en la tarjeta se sustituirá por', name=name) + f'\n{path}\n\n' + note
+               + tr('Antes se guarda una instantánea de la SRAM en') + f'\n{self.snap_dir()}\n\n'
+               + tr('¿Importar?'))
+        if QMessageBox.question(self, tr('Importar partida'), msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(tr('Importando la partida de «{name}»…', name=name))
+            self.start('save_import', (r, it.title, data, self.snap_dir()), progress=True)
+
+    def show_selection_in_bar(self):
+        self.usage.set_selected({i.row() for i in self.table.selectionModel().selectedRows()})
+
+    def select_from_bar(self, index):
+        if index < 0:
+            self.table.clearSelection()
+        else:
+            self.table.selectRow(index)
+            self.table.scrollToItem(self.table.item(index, 0))
 
     def selected_row(self):
         rows = [i.row() for i in self.table.selectionModel().selectedRows()]

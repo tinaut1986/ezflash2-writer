@@ -41,6 +41,7 @@ class PreparedGame:
     name: str           # menu name
     save: str           # 'SRAM', 'ninguna', ...
     original_size: int
+    patched: bool = False   # FLASH/EEPROM save made to use the cart's SRAM (savepatch.py)
 
 
 def detect_save(rom):
@@ -51,19 +52,24 @@ def detect_save(rom):
 
 
 def prepare(rom, name):
-    """Validate a .gba, trim trailing padding like EZClient, and set the EZLoader header fields."""
+    """Validate a .gba, trim trailing padding like EZClient, make a FLASH/EEPROM save use the cart's SRAM
+    (savepatch.py), and set the EZLoader header fields."""
     if len(rom) < 0xC0 or rom[0xB2] != 0x96 or rom[4:12] != LOGO_START:
         raise AddGameError(tr('No parece una ROM de GBA (cabecera no válida).'))
+    original_size = len(rom)
     label, typ, ssize = detect_save(rom)
-    if typ is None:
-        raise AddGameError(tr('Este juego guarda con {save}. EZClient lo parcheaba para la SRAM de la tarjeta y ese '
-                              'parche todavía no está implementado: de momento solo juegos con SRAM o sin partidas.',
-                              save=label))
     pad = rom[-1]
     end = len(rom)
     if pad in (0x00, 0xFF):
         end = len(rom.rstrip(bytes([pad])))
     end = max(end, 0xC0)
+    patched = typ is None
+    if patched:
+        from . import savepatch                       # (it imports this module)
+        lib = [x for x in savepatch.save_libraries(rom) if x.startswith(label + '_V')]
+        rom, end, ssize, typ = savepatch.patch(rom, end, lib[0])
+        if end > CART_BYTES:
+            raise AddGameError(tr('El juego no cabe en la tarjeta con su parche de partida.'))
     size = (end + BLOCK - 1) // BLOCK * BLOCK
     img = bytearray(rom[:size].ljust(size, b'\xff'))
     img[0xB4] = 0x00
@@ -77,7 +83,15 @@ def prepare(rom, name):
     img[0xBF] = 0x00
     clean = re.sub(r'[^ -~]', '', name).strip()[:30] or img[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')
     return PreparedGame(bytes(img), img[0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace'),
-                        img[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace'), clean, label, len(rom))
+                        img[0xAC:0xB0].split(b'\0')[0].decode('ascii', 'replace'), clean, label, original_size,
+                        patched)
+
+
+def placed_image(game, save_units_before):
+    """The game's image for a place in the list whose save starts after `save_units_before` (4 KiB units):
+    a FLASH1M game patched for the cart keeps that position in its code (savepatch.py)."""
+    from . import savepatch
+    return savepatch.set_base(game.image, save_units_before)
 
 
 PW_PTR_TABLE = 0x7308        # EZLoader: magic/pointer pairs; +0x10 magic 0xAB3D4562, +0x14 password table
@@ -110,6 +124,17 @@ class Plan:
     head_block: object = None
 
 
+SRAM_UNITS = 64              # 256 KiB of battery SRAM in 4 KiB units; the window register wraps after it
+
+
+def check_save_space(used_units, need_units):
+    """Saves are kept one after another in the cart's SRAM: a new one must fit after the others, or the
+    game's window would wrap round onto the first games' saves."""
+    if used_units + need_units > SRAM_UNITS:
+        raise AddGameError(tr('No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los 256 KB '
+                              'de la tarjeta.', need=need_units * 4, free=max(0, SRAM_UNITS - used_units) * 4))
+
+
 def plan(cart, game, items):
     if not items:
         raise AddGameError(tr('La tarjeta no tiene lista de EZLoader.'))
@@ -119,6 +144,7 @@ def plan(cart, game, items):
     if end > CART_BYTES:
         raise AddGameError(tr('No cabe: necesita {need} y quedan {free}.', need=f'{len(game.image) / MIB:.2f} MB',
                               free=f'{(CART_BYTES - start) / MIB:.2f} MB'))
+    check_save_space(sum(it.save_units for it in items[1:]), game.image[0xBA])
     first_full = (start + ERASE - 1) // ERASE
     head = min(first_full * ERASE, end) - start
     head_block = None
@@ -180,6 +206,15 @@ def _program_bits(f, cart, off, new_bytes):
 def append(cart, game, items, progress=None):
     """Run the plan. progress(done, total, phase)."""
     p = plan(cart, game, items)
+    save_before = sum(it.save_units for it in items[1:])     # where the loader will put this game's save
+    image = placed_image(game, save_before)
+    units = image[0xBA]
+    if units and (save_before + units) * 0x1000 <= cart.SRAM_BYTES:
+        # an empty save for the new game: what an earlier game left there would look like a broken save.
+        # No game uses that part of the SRAM yet (it is after every listed game's save).
+        if progress:
+            progress(0, 1, tr('Vaciando la partida del juego nuevo'))
+        cart.write_sram(save_before * 0x1000, b'\xff' * (units * 0x1000))
     f = Flasher(cart)
     total = len(p.erase_blocks) * ERASE + p.size * 2
     done = 0
@@ -203,14 +238,14 @@ def append(cart, game, items, progress=None):
             raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo.', block=f'0x{blk:X}'))
     f.write_mode()
     for o in range(0, p.size, 0x8000):
-        f.program(p.start + o, game.image[o:o + 0x8000])
+        f.program(p.start + o, image[o:o + 0x8000])
         done += 0x8000
         if progress:
             progress(done, total, tr('Grabando'))
     f.read_mode()
     for o in range(0, p.size, MIB):
         n = min(MIB, p.size - o)
-        if cart.read(p.start + o, n) != game.image[o:o + n]:
+        if cart.read(p.start + o, n) != image[o:o + n]:
             raise FlashError(tr('El juego grabado no coincide al leerlo. La lista no se ha tocado.'))
         done += n
         if progress:

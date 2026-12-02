@@ -431,5 +431,12 @@
   "Reloj de la tarjeta puesto en hora: {when}": "Cartridge clock set: {when}",
   "El reloj solo admite los años 2000 a 2099.": "The clock only takes the years 2000 to 2099.",
   "No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los 252 KB para partidas de la tarjeta.": "No room for its save: it needs {need} KB and {free} KB are left of the 252 KB for saves on the cart.",
-  "Idioma del menú de la GBA: el de la app (se cambia en la GBA con SELECT).": "Language of the GBA menu: the app's (change it on the GBA with SELECT)."
+  "Idioma del menú de la GBA: el de la app (se cambia en la GBA con SELECT).": "Language of the GBA menu: the app's (change it on the GBA with SELECT).",
+  "El grabador no responde": "The writer does not answer",
+  "Desenchúfalo, espera unos segundos y vuelve a enchufarlo.": "Unplug it, wait a few seconds and plug it in again.",
+  "El grabador está ocupado": "The writer is busy",
+  "Lo está usando otro programa (¿otra ventana de esta app?).": "Another program is using it (another window of this app?).",
+  "comprobación del grabador": "writer check",
+  "Comprobando la tarjeta…": "Checking the cart…",
+  "Guardando una instantánea de lo que se va a tocar…": "Saving a snapshot of what will be touched…"
 }

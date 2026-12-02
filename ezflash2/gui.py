@@ -49,6 +49,9 @@ STATE_TEXT = {
     'warm-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0548:1005 («EZ-Writer fujitsu» o «EZ-Writer open firmware») con Zadig.',
                       '#d9534f'),
     'warm': ('Grabador listo', '', '#3fb950'),
+    # a job or the background check failed: shown until the writer answers again
+    'stuck': ('El grabador no responde', 'Desenchúfalo, espera unos segundos y vuelve a enchufarlo.', '#d9534f'),
+    'busy': ('El grabador está ocupado', 'Lo está usando otro programa (¿otra ventana de esta app?).', '#d9a441'),
 }
 
 
@@ -211,7 +214,15 @@ class ListTable(QTableWidget):
             widths = [w + extra * w // total for w in want]
             widths[-1] += room - sum(widths)        # rounding leftovers
         else:
-            widths = want
+            # not enough room: the title column gives way first, then the menu name (their texts end in "..."),
+            # instead of a horizontal scroll bar
+            widths = list(want)
+            short = total - room
+            for c, least in ((1, 60), (0, 90)):
+                if c < n and short > 0:
+                    cut = min(short, max(0, widths[c] - least))
+                    widths[c] -= cut
+                    short -= cut
         for c, w in enumerate(widths):
             h.resizeSection(c, w)
 
@@ -235,28 +246,40 @@ class Worker(QObject):
         # Called from the GUI thread on purpose: a queued call would wait behind the running job.
         self._cancel = True
 
+    error_kind = None       # of the last failure: 'timeout', 'busy', 'usb' or 'other' (read by the window)
+
     @Slot(str, object)
     def run(self, job, arg):
         self._cancel = False
+        quiet = job == 'state'      # the background check: the window reports it once, without a traceback
+        self.error_kind = None
         try:
             result = getattr(self, 'job_' + job)(arg)
             self.finished.emit(job, result)
         except (BackupError, AddGameError, FlashError) as e:
+            self.error_kind = 'other'
             self.failed.emit(job, str(e))
         except usb.core.USBTimeoutError:
-            self.log.emit(traceback.format_exc())
+            self.error_kind = 'timeout'
+            if not quiet:
+                self.log.emit(traceback.format_exc())
             self.failed.emit(job, tr('El grabador ha dejado de responder. Desenchúfalo, espera unos segundos y vuelve '
                                      'a enchufarlo. Si estabas escribiendo, comprueba la tarjeta y, si hace falta, '
                                      'usa «Restaurar instantánea…».'))
         except usb.core.USBError as e:
             if getattr(e, 'errno', None) == 13 or 'Access denied' in str(e):
+                self.error_kind = 'busy'
                 self.failed.emit(job, tr('El grabador lo está usando otro programa (¿otra ventana de esta app?). '
                                          'Ciérralo y vuelve a intentarlo.'))
             else:
-                self.log.emit(traceback.format_exc())
+                self.error_kind = 'usb'
+                if not quiet:
+                    self.log.emit(traceback.format_exc())
                 self.failed.emit(job, tr('Error de USB: {e}', e=e))
         except Exception as e:  # noqa: BLE001
-            self.log.emit(traceback.format_exc())
+            self.error_kind = 'other'
+            if not quiet:
+                self.log.emit(traceback.format_exc())
             self.failed.emit(job, f'{type(e).__name__}: {e}')
 
     def _prog(self, done, total, phase):
@@ -385,6 +408,7 @@ class Worker(QObject):
     def job_add(self, arg):
         """Add the games one after the other (each with its own snapshot); stops at the first that fails."""
         games, snap_dir, full = arg
+        self._prog(0, 1, tr('Comprobando la tarjeta…'))
         c = self._open_for_write()
         done = []
         try:
@@ -408,6 +432,7 @@ class Worker(QObject):
         return {'games': done}
 
     def _add_one(self, c, game, snap_dir, prog):
+        prog(0, 1, tr('Guardando una instantánea de lo que se va a tocar…'))
         items = c.items()
         pw = addgame.password_table(c)
         gp = gaps.plan_add(c.read, items, game, pw)
@@ -817,6 +842,8 @@ class MainWindow(QMainWindow):
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
         cl.addWidget(sel_row)
         self.table = ListTable(0, 6)
+        self.table.setTextElideMode(Qt.ElideRight)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
                                               tr('Posición'), tr('Cabecera')])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
@@ -979,7 +1006,7 @@ class MainWindow(QMainWindow):
         self.update_buttons()
         self.update_placeholder()
         if changed and st == 'warm':
-            self.scan()
+            self.scan(auto=True)
 
     # --- jobs ----------------------------------------------------------------------------------
     def idle(self):
@@ -988,21 +1015,24 @@ class MainWindow(QMainWindow):
 
     def _run_queued(self):
         if self._queued and not self.busy:
-            job, arg, progress = self._queued
+            job, arg, progress, auto = self._queued
             self._queued = None
-            self.start(job, arg, progress)
+            self.start(job, arg, progress, auto)
 
-    def start(self, job, arg=None, progress=False):
+    def start(self, job, arg=None, progress=False, auto=False):
         if self.clock_dlg and job in ('rtc_read', 'rtc_set'):
             self.clock_dlg.busy(True)
         if self.busy and self.job == 'state' and job != 'state':
             # a click during the background poll: run it as soon as the poll is done
-            self._queued = (job, arg, progress)
+            self._queued = (job, arg, progress, auto)
             return
         self.busy = True
         self.job = job
+        self.job_auto = auto
         self.worker.install_own_loader = settings_dialog.get(self.settings, 'own_loader')
         self.set_progress_visible(progress)
+        if progress:
+            self.bar.setRange(0, 0)     # "working" animation until the job reports its first step
         self.bar.setValue(0)
         self.bar.setFormat('')
         self.cancel_btn.setEnabled(True)
@@ -1035,7 +1065,7 @@ class MainWindow(QMainWindow):
             self.update_buttons()
         else:
             self.append_log(tr('Tarjeta nueva en el grabador: leyéndola…'))
-            self.scan()
+            self.scan(auto=True)
 
     def on_progress(self, done, total, phase):
         total = max(total, 1)
@@ -1209,7 +1239,21 @@ class MainWindow(QMainWindow):
         self.busy = False
         QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
+        kind = self.worker.error_kind
+        # the writer itself failed (not the cart or the file): say so in the writer's card until it answers again
+        stuck = {'timeout': 'stuck', 'usb': 'stuck', 'busy': 'busy'}.get(kind)
+        if job == 'state':
+            if stuck and stuck != self.state:
+                self.append_log(tr('Error ({job}): {msg}', job=tr('comprobación del grabador'), msg=msg))
+                self.show_state(stuck)
+            self.update_buttons()
+            return
         self.append_log(tr('Error ({job}): {msg}', job=job, msg=msg))
+        if stuck:
+            self.show_state(stuck)
+        if getattr(self, 'job_auto', False):
+            self.update_buttons()       # the app started it by itself: the log and the card say enough
+            return
         if job in ('rtc_read', 'rtc_set') and self.clock_dlg:
             self.clock_dlg.show_error(msg)
             self.update_buttons()
@@ -1257,6 +1301,8 @@ class MainWindow(QMainWindow):
                          human(it.size), f'0x{it.offset:07X}', tr('OK') if it.header_ok else tr('Dañada')]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
+                if c in (0, 1) and text:
+                    cell.setToolTip(text)       # the column may be too narrow for it
                 if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
                 if c == 5 and not it.header_ok and not gap:
@@ -1304,9 +1350,11 @@ class MainWindow(QMainWindow):
         if self.state == 'warm' and self.idle():
             self.start('contacts')
 
-    def scan(self):
+    def scan(self, auto=False):
+        """Read the cart. auto: started by the app itself (the writer came back, a cart went in), so a failure
+        is only logged, never a dialog."""
         if self.state == 'warm' and self.idle():
-            self.start('scan')
+            self.start('scan', auto=auto)
 
     def do_backup(self):
         d = QFileDialog.getExistingDirectory(self, tr('Carpeta para la copia de seguridad'), self.last_dir())
@@ -1716,12 +1764,35 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName('EZ-Flash II Writer')
+    # one window at a time: two would fight over the writer. A second start brings the first one forward.
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    server_name = 'EZFlash2Writer-' + (os.environ.get('USERNAME') or os.environ.get('USER') or 'user')
+    probe = QLocalSocket()
+    probe.connectToServer(server_name)
+    if probe.waitForConnected(300):
+        probe.write(b'show')
+        probe.waitForBytesWritten(300)
+        probe.disconnectFromServer()
+        return
+    QLocalServer.removeServer(server_name)      # left over by a window that crashed
+    server = QLocalServer()
+    server.listen(server_name)
     app.setWindowIcon(QIcon(str(APP_ICON)))
     s = QSettings('EZFlash2Writer', 'app')
     theme.apply(app, settings_dialog.get(s, 'theme'), settings_dialog.get(s, 'accent'))
     w = MainWindow()
     # "Automático" follows the system's light/dark mode while the app is open
     app.styleHints().colorSchemeChanged.connect(lambda _: w.apply_theme())
+
+    def bring_forward():
+        conn = server.nextPendingConnection()
+        if conn:
+            conn.close()
+        if w.isMinimized():
+            w.showNormal()
+        w.raise_()
+        w.activateWindow()
+    server.newConnection.connect(bring_forward)
     w.show()
     sys.exit(app.exec())
 

@@ -1,6 +1,8 @@
 """The "Añadir juegos" window: one or several ROMs (picked or dropped), each with its menu name and an optional
 IPS/UPS/BPS patch, and where each will go on the cart before anything is written."""
+import dataclasses
 import pathlib
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -52,8 +54,10 @@ class Candidate:
                          else game.title.title() if game.title else self.path.stem)[:30]
 
     def prepared(self):
-        rom = self.rom if not self.patch else rompatch.apply(self.rom, self.patch.read_bytes())
-        return addgame.prepare(rom, self.name)
+        """The game as prepared in the list (patch and save adaptation already done) with the final menu name:
+        the name is not in the image, so nothing is prepared again."""
+        clean = re.sub(r'[^ -~]', '', self.name or '').strip()[:30] or self.game.title
+        return dataclasses.replace(self.game, name=clean)
 
 
 def plan_places(items, games):

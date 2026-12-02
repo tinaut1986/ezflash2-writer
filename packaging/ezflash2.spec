@@ -17,7 +17,7 @@ datas += [(str(ROOT / 'LICENSE'), '.'), (str(ROOT / 'THIRD-PARTY-NOTICES.md'), '
 # Qt modules the app does not use (it needs QtCore, QtGui, QtWidgets)
 unused_qt = ['Qt3DAnimation', 'Qt3DCore', 'Qt3DExtras', 'Qt3DInput', 'Qt3DLogic', 'Qt3DRender', 'QtBluetooth',
              'QtCharts', 'QtConcurrent', 'QtDataVisualization', 'QtDesigner', 'QtGraphs', 'QtHelp', 'QtHttpServer',
-             'QtLocation', 'QtMultimedia', 'QtMultimediaWidgets', 'QtNetwork', 'QtNetworkAuth', 'QtNfc',
+             'QtLocation', 'QtMultimedia', 'QtMultimediaWidgets', 'QtNetworkAuth', 'QtNfc',
              'QtOpenGL', 'QtOpenGLWidgets', 'QtPdf', 'QtPdfWidgets', 'QtPositioning', 'QtQml', 'QtQuick',
              'QtQuick3D', 'QtQuickControls2', 'QtQuickWidgets', 'QtRemoteObjects', 'QtScxml', 'QtSensors',
              'QtSerialBus', 'QtSerialPort', 'QtSpatialAudio', 'QtSql', 'QtStateMachine', 'QtSvg', 'QtSvgWidgets',
@@ -33,10 +33,11 @@ a = Analysis(
     noarchive=False,
 )
 # Qt libraries and plugins dragged in by plugins the app does not need (software OpenGL, Quick/QML, PDF,
-# network, virtual keyboard) and Qt's own translations (the app has its own texts)
-DROP = ('opengl32sw', 'Qt6Quick', 'Qt6Qml', 'Qt6Pdf', 'Qt6Network', 'Qt6OpenGL', 'Qt6VirtualKeyboard', 'Qt6Svg',
-        'libQt6Quick', 'libQt6Qml', 'libQt6Pdf', 'libQt6Network', 'libQt6OpenGL', 'libQt6VirtualKeyboard',
-        'QtQuick', 'QtQml', 'QtPdf', 'QtNetwork', 'QtOpenGL', 'QtVirtualKeyboard', 'QtSvg',
+# virtual keyboard) and Qt's own translations (the app has its own texts). QtNetwork stays: the
+# one-window check uses QLocalServer.
+DROP = ('opengl32sw', 'Qt6Quick', 'Qt6Qml', 'Qt6Pdf', 'Qt6OpenGL', 'Qt6VirtualKeyboard', 'Qt6Svg',
+        'libQt6Quick', 'libQt6Qml', 'libQt6Pdf', 'libQt6OpenGL', 'libQt6VirtualKeyboard',
+        'QtQuick', 'QtQml', 'QtPdf', 'QtOpenGL', 'QtVirtualKeyboard', 'QtSvg',
         'qtvirtualkeyboardplugin', 'qpdf', 'qsvg', 'qdirect2d', 'qoffscreen', 'qminimal')
 
 

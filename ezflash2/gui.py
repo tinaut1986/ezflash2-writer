@@ -2,6 +2,7 @@
 
 All USB work runs in one worker thread; the UI polls the writer state while idle.
 """
+import datetime
 import html
 import os
 import pathlib
@@ -32,7 +33,8 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gaps, original, own_loader, saves, theme
+from . import gamedb, gaps, original, own_loader, saves, theme
+from .info_panel import GameInfo, InfoPanel
 from .flash import ERASE
 from .paths import documents_dir, downloads_dir
 
@@ -194,6 +196,29 @@ class ListTable(QTableWidget):
             p.drawText(r, Qt.AlignCenter | Qt.TextWordWrap, self.placeholder)
             p.end()
 
+    def fit_columns(self):
+        """Each column as wide as its content; room to spare goes to all of them in proportion to that width
+        (a maximised window spreads the columns instead of stretching only the first one)."""
+        h = self.horizontalHeader()
+        n = self.columnCount()
+        if not n:
+            return
+        want = [max(self.sizeHintForColumn(c), h.sectionSizeHint(c)) + 12 for c in range(n)]
+        room = self.viewport().width()
+        total = sum(want)
+        if room > total:
+            extra = room - total
+            widths = [w + extra * w // total for w in want]
+            widths[-1] += room - sum(widths)        # rounding leftovers
+        else:
+            widths = want
+        for c, w in enumerate(widths):
+            h.resizeSection(c, w)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit_columns()
+
 
 class Worker(QObject):
     """Runs one job at a time on its own thread."""
@@ -238,8 +263,21 @@ class Worker(QObject):
         self.progress.emit(int(done), int(total), phase)
 
     # jobs ----------------------------------------------------------------------------------
-    def job_state(self, _):
-        return usbdev.state()
+    def job_state(self, probe):
+        """The writer's state; when it is ready and `probe` is set, also what is in the slot (cart.header_sig,
+        only reads) so the window can notice a cartridge going in or out."""
+        st = usbdev.state()
+        sig = None
+        if probe and st == 'warm':
+            from .cart import header_sig
+            w = usbdev.Writer()
+            try:
+                w.cmd(b'\x05', settle=0)
+                sig = header_sig(w)
+                w.cmd(b'\x06', settle=0)
+            finally:
+                w.release()
+        return {'state': st, 'sig': sig}
 
     def job_wake(self, kind):
         recs = firmware.load(kind or 'original')
@@ -253,14 +291,16 @@ class Worker(QObject):
         return st
 
     def job_scan(self, _):
+        from .cart import header_sig
         with EZCart() as c:
+            sig = header_sig(c.w)       # what the list belongs to, as the slot poll sees it
             if not c.present:
                 if c.original:
                     info = dict(c.original, size=original.rom_size(c.w))
-                    return {'present': False, 'items': [], 'original': info}
-                return {'present': False, 'items': []}
+                    return {'present': False, 'items': [], 'original': info, 'sig': sig}
+                return {'present': False, 'items': [], 'sig': sig}
             items = c.items()
-            return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1)}
+            return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig}
 
     def job_contacts(self, _):
         return contacts.test()
@@ -283,12 +323,13 @@ class Worker(QObject):
             c.close()
 
     def job_export(self, arg):
-        items, out_dir = arg
+        items, out_dir, names = arg
         c = EZCart()
         c.present = c.open()
         try:
             self._precheck(c)
-            return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+            return export_items(items, out_dir, progress=self._prog, cancelled=lambda: self._cancel, cart=c,
+                                names=names)
         finally:
             c.close()
 
@@ -331,6 +372,10 @@ class Worker(QObject):
         if not own_loader.is_current(c.read, c.items()[0]):
             raise FlashError(tr('El cargador propio no se ha verificado en la tarjeta.'))
         self.log.emit(tr('Cargador propio instalado y verificado.'))
+        from .i18n import current_language
+        done = own_loader.write_settings(c, c.items(), current_language())
+        if done == 'written':
+            self.log.emit(tr('Idioma del menú de la GBA: el de la app (se cambia en la GBA con SELECT).'))
 
     def _full_backup(self, c, snap_dir):
         self.log.emit(tr('Copia completa antes del cambio (ajuste activado)…'))
@@ -338,32 +383,49 @@ class Worker(QObject):
         self.log.emit(tr('Copia completa guardada en {path}', path=out))
 
     def job_add(self, arg):
-        game, snap_dir, full = arg
+        """Add the games one after the other (each with its own snapshot); stops at the first that fails."""
+        games, snap_dir, full = arg
         c = self._open_for_write()
+        done = []
         try:
             if full:
                 self._full_backup(c, snap_dir)
             self._install_own_loader(c, snap_dir)
-            items = c.items()
-            pw = addgame.password_table(c)
-            gp = gaps.plan_add(c.read, items, game, pw)
-            if gp is not None:
-                # into the free gap where it fits best: only the blocks it covers and the loader's tables
-                blocks = gp.blocks()
-                snap = edit.snapshot(c, blocks, snap_dir, tr('antes de añadir {name}', name=game.name),
-                                     with_sram=gp.sram_clear is not None)
-                self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
-                gaps.apply(c, gp, progress=self._prog)
-                if not any(it.offset == gp.offset and it.title == game.title for it in c.items()):
-                    raise FlashError(tr('El enlace en la lista no se ha verificado.'))
-                return {'name': game.name, 'offset': gp.offset, 'snapshot': snap}
-            p = addgame.plan(c, game, items)
-            snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, tr('antes de añadir {name}', name=game.name))
-            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(addgame.touched_blocks(p)), path=snap))
-            addgame.append(c, game, items, progress=self._prog)
-            return {'name': game.name, 'offset': p.start, 'snapshot': snap}
+            for k, game in enumerate(games, 1):
+                if self._cancel:
+                    break
+                prog = self._prog if len(games) == 1 else (
+                    lambda d, t, ph, k=k: self._prog(d, t, tr('Juego {k} de {n}', k=k, n=len(games)) + ' · ' + ph))
+                done.append(self._add_one(c, game, snap_dir, prog))
+        except Exception as e:  # noqa: BLE001
+            if not done:
+                raise
+            # some games are already on the cart: say which, then the error
+            raise AddGameError(tr('Añadidos: {names}.', names=', '.join(d['name'] for d in done)) + '\n\n'
+                               + tr('No se ha podido añadir «{name}»: {e}', name=games[len(done)].name, e=e)) from e
         finally:
             c.close()
+        return {'games': done}
+
+    def _add_one(self, c, game, snap_dir, prog):
+        items = c.items()
+        pw = addgame.password_table(c)
+        gp = gaps.plan_add(c.read, items, game, pw)
+        if gp is not None:
+            # into the free gap where it fits best: only the blocks it covers and the loader's tables
+            blocks = gp.blocks()
+            snap = edit.snapshot(c, blocks, snap_dir, tr('antes de añadir {name}', name=game.name),
+                                 with_sram=gp.sram_clear is not None)
+            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(blocks), path=snap))
+            gaps.apply(c, gp, progress=prog)
+            if not any(it.offset == gp.offset and it.title == game.title for it in c.items()):
+                raise FlashError(tr('El enlace en la lista no se ha verificado.'))
+            return {'name': game.name, 'offset': gp.offset, 'snapshot': snap}
+        p = addgame.plan(c, game, items)
+        snap = edit.snapshot(c, addgame.touched_blocks(p), snap_dir, tr('antes de añadir {name}', name=game.name))
+        self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(addgame.touched_blocks(p)), path=snap))
+        addgame.append(c, game, items, progress=prog)
+        return {'name': game.name, 'offset': p.start, 'snapshot': snap}
 
     def job_remove(self, arg):
         """The game becomes a free gap: nothing after it moves (Compactar closes gaps later)."""
@@ -455,6 +517,68 @@ class Worker(QObject):
         pathlib.Path(path).write_bytes(data)
         return {'path': path, 'size': len(data)}
 
+    def job_save_export_all(self, arg):
+        """Every game's save as its own .sav, plus the whole SRAM; the SRAM is read twice and compared."""
+        out_dir, names = arg
+        with EZCart() as c:
+            if not c.present:
+                raise BackupError(tr('La tarjeta no responde como una EZ-Flash II.'))
+            items = c.items()
+            S = c.SRAM_BYTES
+            sram = c.read_sram(lambda n: self._prog(n, 2 * S, tr('Leyendo las partidas (1/2)')))
+            if sram != c.read_sram(lambda n: self._prog(S + n, 2 * S, tr('Leyendo las partidas (2/2)'))):
+                raise BackupError(tr('La SRAM no se ha leído igual dos veces; no se ha guardado nada.'))
+        out = pathlib.Path(out_dir) / time.strftime('partidas-%Y-%m-%d_%H%M%S')
+        out.mkdir(parents=True)
+        (out / 'sram-completa.bin').write_bytes(sram)
+        written = []
+        for k, it in enumerate(items):
+            if k == 0 or it.is_gap or not it.save_units:
+                continue
+            base = names.get(it.offset) or it.title or f'juego-{k}'
+            safe = ''.join(ch if ch.isalnum() or ch in ' -_.()[]' else '_' for ch in base).strip() or f'juego-{k}'
+            path = out / f'{safe}.sav'
+            n = 2
+            while path.exists():
+                path = out / f'{safe} ({n}).sav'
+                n += 1
+            path.write_bytes(saves.export_bytes(sram, items, k))
+            written.append(path.name)
+        return {'folder': out, 'files': written}
+
+    def _open_any(self):
+        """An EZ-Flash II or an original cart (for the clock)."""
+        c = EZCart()
+        c.present = c.open()
+        if not c.present and not c.original:
+            c.close()
+            raise BackupError(tr('No hay ninguna tarjeta que responda en el grabador.'))
+        return c
+
+    def job_rtc_read(self, _):
+        from .rtc import RTC
+        c = self._open_any()
+        try:
+            r = RTC(c)
+            status = r.status()
+            when, raw = r.read()
+            return {'when': when, 'raw': raw.hex(), 'status': status, 'pc': datetime.datetime.now()}
+        finally:
+            c.close()
+
+    def job_rtc_set(self, when):
+        from .rtc import RTC
+        c = self._open_any()
+        try:
+            r = RTC(c)
+            # the time it is now, not when the button was clicked (the job may have waited for the state poll)
+            r.set(datetime.datetime.now().replace(microsecond=0))
+            status = r.status()
+            got, raw = r.read()
+            return {'when': got, 'raw': raw.hex(), 'status': status, 'pc': datetime.datetime.now(), 'just_set': True}
+        finally:
+            c.close()
+
     def job_save_import(self, arg):
         index, title, data, snap_dir = arg
         c = self._open_for_write()
@@ -506,8 +630,9 @@ class Worker(QObject):
             c.close()
         pathlib.Path(path).write_bytes(rom)
         info['save'], info['lib'] = original.save_type(rom)
+        sha1 = gamedb.rom_hashes(rom)[1]
         self._save_types[(info['code'], info['complement'], info['title'])] = (info['save'], info['lib'])
-        return {'path': path, 'size': len(rom), 'info': info}
+        return {'path': path, 'size': len(rom), 'info': info, 'sha1': sha1}
 
     def job_orig_save_export(self, arg):
         info, path = arg
@@ -579,6 +704,9 @@ class MainWindow(QMainWindow):
         self.items = []
         self.names = []
         self.original = None            # header info of an original (retail) cart in the writer
+        self.cart_sig = None            # what the list belongs to (cart.header_sig), for the slot poll
+        self.clock_dlg = None           # the "Reloj de la tarjeta" window while it is open
+        self.pending_sig = None
 
         self.thread = QThread(self)
         self.worker = Worker()
@@ -595,6 +723,8 @@ class MainWindow(QMainWindow):
         self.updater = Updater(self, settings_dialog.get(self.settings, 'language'),
                                settings_dialog.get(self.settings, 'betas'), self.idle)
         self.updater.start_background(settings_dialog.get(self.settings, 'check_updates'))
+        if settings_dialog.get(self.settings, 'online_info'):
+            self.gameinfo.load()
         self.poll = QTimer(self, interval=1500, timeout=self.poll_state)
         self.poll.start()
         self.poll_state()
@@ -655,13 +785,15 @@ class MainWindow(QMainWindow):
         tools.addSeparator()
         self.compact_act = tools.addAction(tr('Compactar…'), self.compact)
         self.compact_act.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
+        self.saves_all_act = tools.addAction(tr('Exportar todas las partidas…'), self.export_all_saves)
+        self.clock_act = tools.addAction(tr('Reloj de la tarjeta…'), self.cart_clock)
         self.contacts_act = tools.addAction(tr('Comprobar contactos'), self.check_contacts)
         tools.addSeparator()
         tools.addAction(tr('Abrir la carpeta de instantáneas'),
                         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.snap_dir()))))
         self.tools_btn = QPushButton(tr('Herramientas'))
         self.tools_btn.setMenu(tools)
-        self.add_btn = QPushButton(tr('Añadir juego…'), objectName='primary', clicked=self.add_game)
+        self.add_btn = QPushButton(tr('Añadir juegos…'), objectName='primary', clicked=self.add_game)
         for b in (self.scan_btn, self.tools_btn, self.add_btn):
             head.addWidget(b)
         cl.addLayout(head)
@@ -687,9 +819,8 @@ class MainWindow(QMainWindow):
         self.table = ListTable(0, 6)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
                                               tr('Posición'), tr('Cabecera')])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, 6):
-            self.table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(False)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -704,10 +835,19 @@ class MainWindow(QMainWindow):
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setMaximumBlockCount(2000)
         self.log.setPlaceholderText(tr('Registro'))
+        self.gameinfo = GameInfo(self)
+        self.gameinfo.loaded.connect(lambda _: self.refresh_info(full=True))
+        self.panel = InfoPanel(self.gameinfo)
+        self.panel.enable_requested.connect(self.enable_online_info)
+        top = QSplitter(Qt.Horizontal)
+        top.addWidget(self.table)
+        top.addWidget(self.panel)
+        top.setStretchFactor(0, 1)
+        top.setCollapsible(0, False)
         split = QSplitter(Qt.Vertical)
-        split.addWidget(self.table)
+        split.addWidget(top)
         split.addWidget(self.log)
-        split.setSizes([400, 120])
+        split.setSizes([480, 90])
         cl.addWidget(split, 1)
         outer.addWidget(cart, 1)
 
@@ -724,6 +864,7 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
 
         self.setCentralWidget(root)
+        self.setAcceptDrops(True)
         self.snap_label = QLabel('', objectName='muted')
         self.statusBar().addWidget(self.snap_label)
         self.menuBar().addAction(QAction(tr('Ajustes…'), self, triggered=self.open_settings))
@@ -757,6 +898,9 @@ class MainWindow(QMainWindow):
         self.tools_btn.setEnabled(ready)
         self.contacts_act.setEnabled(ready)
         self.backup_act.setEnabled(ready and not self.original)
+        self.clock_act.setEnabled(ready and bool(self.items or self.original))
+        self.saves_all_act.setEnabled(ready and not self.original
+                                      and any(not it.is_gap and it.save_units for it in self.items[1:]))
         self.restore_act.setEnabled(ready and not self.original)
         self.compact_act.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
         self.add_btn.setEnabled(ready and len(self.items) >= 1)
@@ -849,6 +993,8 @@ class MainWindow(QMainWindow):
             self.start(job, arg, progress)
 
     def start(self, job, arg=None, progress=False):
+        if self.clock_dlg and job in ('rtc_read', 'rtc_set'):
+            self.clock_dlg.busy(True)
         if self.busy and self.job == 'state' and job != 'state':
             # a click during the background poll: run it as soon as the poll is done
             self._queued = (job, arg, progress)
@@ -866,7 +1012,30 @@ class MainWindow(QMainWindow):
 
     def poll_state(self):
         if not self.busy and not self._queued:
-            self.start('state')
+            probe = self.state == 'warm' and settings_dialog.get(self.settings, 'auto_read')
+            self.start('state', probe)
+
+    def slot_seen(self, sig):
+        """A slot poll result. The list follows the slot once the same change has been seen twice in a row,
+        so a cartridge half way in or a flaky contact does not reload it."""
+        if sig is None or sig == self.cart_sig:
+            self.pending_sig = None
+            return
+        if sig != self.pending_sig:
+            self.pending_sig = sig
+            return
+        self.pending_sig = None
+        self.cart_sig = sig
+        if sig == 'none':
+            self.items, self.names, self.original = [], [], None
+            self.fill_table()
+            self.cart_title.setText(tr('Tarjeta'))
+            self.cart_detail.setText(tr('No hay ninguna tarjeta en el grabador.'))
+            self.append_log(tr('Tarjeta sacada.'))
+            self.update_buttons()
+        else:
+            self.append_log(tr('Tarjeta nueva en el grabador: leyéndola…'))
+            self.scan()
 
     def on_progress(self, done, total, phase):
         total = max(total, 1)
@@ -891,15 +1060,27 @@ class MainWindow(QMainWindow):
         self.busy = False
         QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
+        if job in ('rtc_read', 'rtc_set'):
+            if self.clock_dlg:
+                self.clock_dlg.show_result(result)
+            if job == 'rtc_set':
+                self.append_log(tr('Reloj de la tarjeta puesto en hora: {when}', when=result['when']))
+            self.update_buttons()
+            return
         if job == 'state':
-            if result == 'cold':
+            st = result['state']
+            if st == 'cold':
                 self.show_state('cold')
                 self.start('wake', settings_dialog.get(self.settings, 'firmware'))
                 return
-            self.show_state(result)
+            self.show_state(st)
+            if st == 'warm' and settings_dialog.get(self.settings, 'auto_read'):
+                self.slot_seen(result['sig'])
         elif job == 'wake':
             self.show_state(result)
         elif job == 'scan':
+            self.cart_sig = result.get('sig')
+            self.pending_sig = None
             self.items = result['items']
             self.names = result.get('names', [])
             self.original = result.get('original')
@@ -945,11 +1126,18 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
                                    n=len(gone), keep=self.snap_keep()))
         if job == 'add':
-            self.append_log(tr('«{name}» añadido en {offset} y verificado.', name=result['name'],
-                               offset=f'0x{result["offset"]:07X}'))
-            QMessageBox.information(self, tr('Juego añadido'),
-                                    tr('«{name}» está grabado, verificado y enlazado en la lista.', name=result['name'])
-                                    + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
+            for g in result['games']:
+                self.append_log(tr('«{name}» añadido en {offset} y verificado.', name=g['name'],
+                                   offset=f'0x{g["offset"]:07X}'))
+            if len(result['games']) == 1:
+                g = result['games'][0]
+                QMessageBox.information(self, tr('Juego añadido'),
+                                        tr('«{name}» está grabado, verificado y enlazado en la lista.', name=g['name'])
+                                        + '\n\n' + tr('Instantánea previa: {path}', path=g['snapshot']))
+            elif result['games']:
+                QMessageBox.information(self, tr('Juegos añadidos'), tr(
+                    '{n} juegos grabados, verificados y enlazados en la lista:', n=len(result['games'])) + '\n\n'
+                    + '\n'.join('  ' + g['name'] for g in result['games']))
             self.scan()
             return
         elif job == 'remove':
@@ -969,6 +1157,13 @@ class MainWindow(QMainWindow):
                                     + extra + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
+        elif job == 'save_export_all':
+            self.append_log(tr('{n} partida(s) y la SRAM completa guardadas en {path}', n=len(result['files']),
+                               path=result['folder']))
+            self.done_box(tr('Partidas exportadas'),
+                          tr('{n} partida(s) y la SRAM completa:', n=len(result['files'])) + '\n\n'
+                          + '\n'.join('  ' + f for f in result['files']) + f'\n\n{result["folder"]}',
+                          result['folder'])
         elif job == 'save_export':
             self.append_log(tr('Partida exportada: {path} ({size} bytes)', path=result['path'], size=result['size']))
             self.done_box(tr('Partida exportada'), result['path'], pathlib.Path(result['path']).parent)
@@ -979,8 +1174,18 @@ class MainWindow(QMainWindow):
                                     + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
         elif job == 'orig_rom':
             self.original = result['info']
+            self.original['sha1'] = result['sha1']
             self.append_log(tr('ROM exportada: {path} ({size})', path=result['path'], size=human(result['size'])))
-            self.done_box(tr('ROM exportada'), tr('Las dos lecturas coinciden.') + f'\n\n{result["path"]}',
+            check = ''
+            if self.gameinfo.db is not None:
+                g = self.gameinfo.db.by_sha1.get(result['sha1'])
+                self.original['verified'] = bool(g)
+                check = ('\n\n' + tr('Volcado verificado: coincide con No-Intro ({name}).', name=g['name']) if g else
+                         '\n\n' + tr('El volcado no coincide con ninguna ROM conocida de No-Intro: puede ser una '
+                                      'versión sin catalogar o haberse leído con errores.'))
+                self.append_log(check.strip())
+                self.refresh_info()
+            self.done_box(tr('ROM exportada'), tr('Las dos lecturas coinciden.') + check + f'\n\n{result["path"]}',
                           pathlib.Path(result['path']).parent)
         elif job == 'orig_save_export':
             self.original = result['info']
@@ -1005,6 +1210,12 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
         self.append_log(tr('Error ({job}): {msg}', job=job, msg=msg))
+        if job in ('rtc_read', 'rtc_set') and self.clock_dlg:
+            self.clock_dlg.show_error(msg)
+            self.update_buttons()
+            return
+        if job == 'add':
+            self.scan()                 # some games may be on the cart already
         if job not in ('state',):
             QMessageBox.warning(self, tr('No se pudo completar'), msg)
         self.update_buttons()
@@ -1021,7 +1232,9 @@ class MainWindow(QMainWindow):
         if self.original:
             o = self.original
             self.table.setRowCount(1)
-            for c, text in enumerate([o['title'], o['title'], o['code'], human(o['size']), '0x0000000', tr('OK')]):
+            found = self.db_entry(0)
+            full = found[0]['name'] if found else o['title']
+            for c, text in enumerate([o['title'], full, o['code'], human(o['size']), '0x0000000', tr('OK')]):
                 cell = QTableWidgetItem(text)
                 if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
@@ -1030,6 +1243,7 @@ class MainWindow(QMainWindow):
             self.usage.set_parts([(o['title'], o['size'], item_color(1))])
             self.show_selection_in_bar()
             self.update_placeholder()
+            self.table.fit_columns()
             return
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
@@ -1038,8 +1252,9 @@ class MainWindow(QMainWindow):
             if gap:
                 cells = [tr('(hueco libre)'), '', '', human(it.size), f'0x{it.offset:07X}', tr('Libre')]
             else:
-                cells = [menu, it.title or tr('(sin título)'), it.code, human(it.size), f'0x{it.offset:07X}',
-                         tr('OK') if it.header_ok else tr('Dañada')]
+                found = self.db_entry(r) if r > 0 else None
+                cells = [menu, found[0]['name'] if found else (it.title or tr('(sin título)')), it.code,
+                         human(it.size), f'0x{it.offset:07X}', tr('OK') if it.header_ok else tr('Dañada')]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if c >= 2:
@@ -1058,6 +1273,7 @@ class MainWindow(QMainWindow):
         self.usage.set_parts(parts)
         self.show_selection_in_bar()
         self.update_placeholder()
+        self.table.fit_columns()
 
     def update_placeholder(self):
         if self.state != 'warm':
@@ -1101,8 +1317,13 @@ class MainWindow(QMainWindow):
 
     def _original_file_name(self, ext):
         o = self.original
-        name = ''.join(ch if ch.isalnum() or ch in ' -_.()' else '_' for ch in o['title']).strip() or 'juego'
-        return str(pathlib.Path(self.last_dir()) / f'{name} ({o["code"]}).{ext}')
+        found = self.db_entry(0)
+        if found:                       # the No-Intro name ("Super Mario Advance (USA, Europe).gba")
+            name = gamedb.thumb_file_name(found[0]['name'])[:-4]
+        else:
+            name = ''.join(ch if ch.isalnum() or ch in ' -_.()' else '_' for ch in o['title']).strip() or 'juego'
+            name = f'{name} ({o["code"]})'
+        return str(pathlib.Path(self.last_dir()) / f'{name}.{ext}')
 
     def export(self):
         if self.original:
@@ -1117,7 +1338,12 @@ class MainWindow(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, tr('Carpeta para los juegos exportados'), self.last_dir())
         if d and items:
             self.settings.setValue('last_dir', d)
-            self.start('export', (items, d), progress=True)
+            names = {}
+            for r in rows:
+                found = self.db_entry(r)
+                if found:               # not the clean dump: it carries the EZ-Flash header (and maybe the save patch)
+                    names[self.items[r].offset] = gamedb.thumb_file_name(found[0]['name'])[:-4] + ' [EZ-Flash].gba'
+            self.start('export', (items, d, names), progress=True)
 
     def snap_keep(self):
         return settings_dialog.get(self.settings, 'snap_keep')
@@ -1127,6 +1353,9 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.append_log(tr('Ajustes guardados.'))
             self.apply_theme()
+            if settings_dialog.get(self.settings, 'online_info') and self.gameinfo.db is None:
+                self.gameinfo.load()
+            self.refresh_info(full=True)
             self.updater.set_betas(settings_dialog.get(self.settings, 'betas'))
             self.updater.start_background(settings_dialog.get(self.settings, 'check_updates'))
             if dlg.language_changed:
@@ -1140,56 +1369,42 @@ class MainWindow(QMainWindow):
         return settings_dialog.get(self.settings, 'full_backup_before_edit')
 
     def add_game(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr('Juego de GBA para añadir'), self.last_dir(),
-                                              tr('ROM de GBA') + ' (*.gba *.agb *.bin);;' + tr('Todos los archivos')
-                                              + ' (*)')
-        if not path:
+        files, _ = QFileDialog.getOpenFileNames(self, tr('Juegos de GBA para añadir'), self.last_dir(),
+                                                tr('ROM de GBA') + ' (*.gba *.agb *.bin);;' + tr('Todos los archivos')
+                                                + ' (*)')
+        if files:
+            self.settings.setValue('last_dir', str(pathlib.Path(files[0]).parent))
+            self.open_add_dialog(files)
+
+    def open_add_dialog(self, files):
+        from .add_dialog import AddDialog
+        dlg = AddDialog(self, files, self.items, self.gameinfo.db, self.last_dir())
+        if not dlg.exec():
             return
-        self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
         try:
-            rom = pathlib.Path(path).read_bytes()
-            game = addgame.prepare(rom, '')
+            games = dlg.games()
         except (OSError, AddGameError) as e:
             QMessageBox.warning(self, tr('No se puede añadir'), str(e))
             return
-        default = game.title.title() if game.title else pathlib.Path(path).stem
-        name, ok = QInputDialog.getText(self, tr('Nombre en el menú'),
-                                        tr('Nombre que verás en el menú (letras sin acentos, máx. 30):'),
-                                        text=default[:30])
-        if not ok:
+        if not games:
             return
-        game = addgame.prepare(rom, name)
-        size, units = len(game.image), game.image[0xBA]
-        holes = [it for it in self.items[1:] if it.is_gap]
-        fits = [it for it in holes if it.size >= size and it.save_units >= units]
-        end_free = CART_BYTES - (self.items[-1].offset + self.items[-1].size) if self.items else 0
-        if fits:
-            gap = min(fits, key=lambda it: it.size)
-            where = tr('Se colocará en un hueco libre de {size} (en {offset}):', size=human(gap.size),
-                       offset=f'0x{gap.offset:07X}')
-        elif end_free >= size:
-            try:
-                addgame.check_save_space(sum(it.save_units for it in self.items[1:]), units)
-            except AddGameError as e:
-                QMessageBox.warning(self, tr('No cabe'), str(e))
-                return
-            where = tr('Se añadirá al final de la lista:')
-        else:
-            text = tr('Necesita {need} y quedan {free}.', need=human(size), free=human(end_free))
-            if end_free + sum(it.size for it in holes) >= size:
-                text += '\n\n' + tr('Hay sitio sumando los huecos libres: usa «Compactar» para juntarlos al final.')
-            QMessageBox.warning(self, tr('No cabe'), text)
+        pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+        self.append_log(tr('Añadiendo {n} juego(s): {names}…', n=len(games), names=', '.join(g.name for g in games)))
+        self.start('add', (games, self.snap_dir(), self.full_backup()), progress=True)
+
+    # --- drag and drop: ROM files onto the window open "Añadir juegos" ---------------------------------
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.isLocalFile() and u.toLocalFile().lower().endswith(('.gba', '.agb', '.bin'))
+                                          for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if not self.add_btn.isEnabled():
+            QMessageBox.information(self, tr('Añadir juegos'), tr('Para añadir juegos, conecta el grabador con una '
+                                                                 'tarjeta EZ-Flash II y espera a que se lea.'))
             return
-        msg = (where + '\n\n'
-               + f'  {game.name}\n  {game.title} {game.code} · {human(len(game.image))} · '
-               + tr('partida: {save}', save=tr(game.save))
-               + (' ' + tr('(adaptada para guardar en la SRAM de la tarjeta)') if game.patched else '') + '\n\n'
-               + tr('Antes se guarda una instantánea de los bloques que se tocan en') + f'\n{self.snap_dir()}\n\n'
-               + tr('¿Grabar?'))
-        if QMessageBox.question(self, tr('Añadir juego'), msg) == QMessageBox.Yes:
-            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
-            self.append_log(tr('Añadiendo «{name}» ({size})…', name=game.name, size=human(len(game.image))))
-            self.start('add', (game, self.snap_dir(), self.full_backup()), progress=True)
+        self.open_add_dialog(files)
 
     # --- context menu, saves, usage bar ----------------------------------------------------------
     def game_name(self, r):
@@ -1220,6 +1435,25 @@ class MainWindow(QMainWindow):
         for b, slot in ((self.export_btn, self.export), (self.remove_btn, self.remove_selected)):
             menu.addAction(b.text(), slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def cart_clock(self):
+        from .clock_dialog import ClockDialog
+        self.clock_dlg = ClockDialog(self)
+        self.start('rtc_read')
+        self.clock_dlg.exec()
+        self.clock_dlg = None
+
+    def export_all_saves(self):
+        d = QFileDialog.getExistingDirectory(self, tr('Carpeta para las partidas'), self.last_dir())
+        if not d:
+            return
+        self.settings.setValue('last_dir', d)
+        names = {}
+        for r, it in enumerate(self.items):
+            if r > 0 and not it.is_gap and it.save_units:
+                found = self.db_entry(r)
+                names[it.offset] = gamedb.short_name(found[0]['name'], 80) if found else self.game_name(r)
+        self.start('save_export_all', (d, names), progress=True)
 
     def export_save(self):
         r = self.save_row()
@@ -1298,6 +1532,54 @@ class MainWindow(QMainWindow):
 
     def show_selection_in_bar(self):
         self.usage.set_selected({i.row() for i in self.table.selectionModel().selectedRows()})
+        self.refresh_info()
+
+    # --- libretro information (gamedb.py, info_panel.py) ------------------------------------------
+    def enable_online_info(self):
+        self.settings.setValue('online_info', True)
+        self.panel.show_message(tr('Descargando la base de datos de libretro…'))
+        self.gameinfo.load()
+
+    def db_entry(self, row):
+        """(entry, details) for a table row, or None."""
+        db = self.gameinfo.db
+        if db is None:
+            return None
+        if self.original:
+            o = self.original
+            g = db.by_sha1.get(o.get('sha1', '')) or db.by_code(o['code'], o['size'])
+        elif 0 < row < len(self.items) and not self.items[row].is_gap:
+            g = db.by_code(self.items[row].code)
+        else:
+            return None
+        return (g, db.details(g)) if g else None
+
+    def refresh_info(self, full=False):
+        if full:
+            self.fill_table()           # full names in the table once the database is there
+            return
+        if not settings_dialog.get(self.settings, 'online_info'):
+            self.panel.show_off()
+            return
+        if self.gameinfo.db is None:
+            self.panel.show_message(tr('Descargando la base de datos de libretro…') if self.gameinfo.loading else
+                                    tr('No se ha podido descargar la base de datos de libretro: {e}',
+                                       e=self.gameinfo.error or '?'))
+            return
+        rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        if len(rows) != 1:
+            self.panel.show_message(tr('Selecciona un juego para ver su carátula y sus datos.'))
+            return
+        r = rows[0]
+        found = self.db_entry(r)
+        if found:
+            verified = self.original.get('verified') if self.original else None
+            self.panel.show_game(found[0], found[1], verified)
+        elif self.original or (0 < r < len(self.items) and not self.items[r].is_gap):
+            code = self.original['code'] if self.original else self.items[r].code
+            self.panel.show_message(tr('libretro no tiene ningún juego con el código {code}.', code=code))
+        else:
+            self.panel.show_message(tr('Selecciona un juego para ver su carátula y sus datos.'))
 
     def select_from_bar(self, index):
         if index < 0:
@@ -1399,10 +1681,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr('Instalar driver USB'), str(e))
 
     def about(self):
-        QMessageBox.about(self, tr('Acerca de'), (
-            f'<b>EZ-Flash II Writer {__version__}</b><br>'
-            + tr('Sustituto moderno de EZClient para el grabador USB de la EZ-Flash II.') + '<br><br>'
-            + tr('Protocolo reconstruido del firmware y de EZClient; secuencia de detección de Free EZ Tool (GPLv2).')))
+        from .about_dialog import AboutDialog
+        AboutDialog(self, check_updates=lambda: self.updater.check(True)).exec()
 
     def closeEvent(self, e):
         self.poll.stop()

@@ -4,7 +4,6 @@ Every write is verified by reading back. Bit-only changes (1 -> 0) can be progra
 """
 import time
 
-from .cart import BLOCKS
 from .usbdev import EP_REPLY, EP_DATA_OUT
 from .i18n import tr
 
@@ -33,11 +32,11 @@ class Flasher:
 
     def write_mode(self):
         self.c._reg(0xE2, 0x15FF)
-        self.c._run(BLOCKS['cb4_amd_reset'])
-        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.c.amd_reset()
+        self.c.amd_reset()
 
     def read_mode(self):
-        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.c.amd_reset()
         self.c._reg(0xE2, 0xD2FF)
 
     # operations (call write_mode() first, read_mode() before reading) ---------------------------
@@ -73,7 +72,7 @@ class Flasher:
             # multi-packet programs that did not start on a 32 KiB boundary hung the firmware
             raise ValueError('multi-packet program() must start on a 32 KiB boundary')
         hw = off // 2
-        self.c._run(BLOCKS['cb4_amd_reset'])
+        self.c.amd_reset()
         self.w.cmd([0x02, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, 0x66])
         self.w.dev.write(EP_DATA_OUT, data, timeout=30000)
         if not self.w.open_fw:      # the open firmware finishes the last buffer before the next command

@@ -17,8 +17,9 @@ FONTS = [  # C name, file, pixel size
     ('font_bold', 'DejaVuSansCondensed-Bold.ttf', 11),
     ('font_small', 'DejaVuSansCondensed.ttf', 9),
 ]
-# printable ASCII and the Spanish letters the menu texts use (Latin-1 codes in the C strings)
-CHARS = [chr(c) for c in range(0x20, 0x7F)] + list('¡¿ÁÉÍÑÓÚÜáéíñóúü')
+# printable ASCII and the Latin-1 letters and signs (0xA1-0xFF) the menu's languages use (tools/build_lang.py
+# writes the texts as Latin-1 codes)
+CHARS = [chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in range(0xA1, 0x100) if c != 0xAD]
 
 
 def level(a):

@@ -1,4 +1,4 @@
-// Minimal drawing on the mode 3 framebuffer (240x160, 15-bit colour): gradient background, rounded boxes,
+// Minimal drawing for the mode 3 screen (240x160, 15-bit colour), into a hidden copy shown with gfx_present(): gradient background, rounded boxes,
 // anti-aliased text. Everything blends onto what is already on screen, so redrawing a region means
 // gfx_bg() over it first, then its contents.
 #pragma once
@@ -19,5 +19,7 @@ void gfx_hfade(int x, int y, int w, u16 c);                  // 1 px line fading
 int gfx_text_w(const Font *f, const char *s);
 // Draws s with its top at y; never past max_x (cut with "..."). Returns the x after the text.
 int gfx_text(const Font *f, int x, int y, const char *s, u16 c, int max_x);
+void gfx_clip(int y0, int y1);                               // only rows y0..y1-1 are drawn (gfx_clip(0, SCREEN_H) undoes it)
+void gfx_present(void);                                      // copy what changed to the screen
 void gfx_fade_in(void);
 void gfx_fade_out(void);

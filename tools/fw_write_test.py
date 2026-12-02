@@ -13,7 +13,7 @@ import pathlib
 import sys
 import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from ezflash2.cart import EZCart, BLOCKS, MIB  # noqa: E402
+from ezflash2.cart import EZCart, MIB  # noqa: E402
 from ezflash2.flash import ERASE, CHUNK, Flasher  # noqa: E402
 from ezflash2.usbdev import EP_DATA_OUT  # noqa: E402
 
@@ -31,7 +31,7 @@ def first_diff(a, b):
 def program_raw(f, off, data):
     """0x02 / 0x66 without the 32 KiB alignment rule of Flasher.program."""
     hw = off // 2
-    f.c._run(BLOCKS['cb4_amd_reset'])
+    f.c.amd_reset()
     f.w.cmd([0x02, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, 0x66])
     f.w.dev.write(EP_DATA_OUT, data, timeout=30000)
     time.sleep(0.02)

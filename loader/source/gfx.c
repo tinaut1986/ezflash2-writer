@@ -1,7 +1,18 @@
 #include <gba.h>
 #include "gfx.h"
 
-#define FB ((u16 *)0x06000000)
+#define VRAM_FB ((u16 *)0x06000000)
+// Everything is drawn into this hidden copy of the screen (EWRAM: the loader runs from there anyway) and
+// gfx_present() copies the rows that changed to the screen, so a redraw is never seen half done.
+static u16 back[SCREEN_W * SCREEN_H] __attribute__((section(".sbss")));
+#define FB back
+static int dirty_y0 = SCREEN_H, dirty_y1 = 0;     // rows changed since the last present
+static int clip_y0 = 0, clip_y1 = SCREEN_H;       // rows that can be drawn on
+
+static inline void dirty(int y0, int y1) {
+    if (y0 < dirty_y0) dirty_y0 = y0 < 0 ? 0 : y0;
+    if (y1 > dirty_y1) dirty_y1 = y1 > SCREEN_H ? SCREEN_H : y1;
+}
 #define REG_BLD_CNT (*(vu16 *)0x04000050)
 #define REG_BLD_Y   (*(vu16 *)0x04000054)
 #define RADIUS 5
@@ -19,7 +30,8 @@ static inline u16 blend(u16 d, u16 s, int a) {
 }
 
 static inline void plot(int x, int y, u16 c, int a) {
-    if ((unsigned)x >= SCREEN_W || (unsigned)y >= SCREEN_H || a <= 0) return;
+    if ((unsigned)x >= SCREEN_W || y < clip_y0 || y >= clip_y1 || a <= 0) return;
+    dirty(y, y + 1);
     u16 *p = &FB[y * SCREEN_W + x];
     *p = a >= 16 ? c : blend(*p, c, a);
 }
@@ -58,6 +70,10 @@ void gfx_init(void) {
 }
 
 void gfx_bg(int x, int y, int w, int h) {
+    if (y < clip_y0) { h -= clip_y0 - y; y = clip_y0; }
+    if (y + h > clip_y1) h = clip_y1 - y;
+    if (h <= 0) return;
+    dirty(y, y + h);
     for (int yy = y; yy < y + h; yy++) {
         const u16 *c = bg_row[yy];
         u16 *p = &FB[yy * SCREEN_W];
@@ -66,6 +82,10 @@ void gfx_bg(int x, int y, int w, int h) {
 }
 
 void gfx_rect(int x, int y, int w, int h, u16 c) {
+    if (y < clip_y0) { h -= clip_y0 - y; y = clip_y0; }
+    if (y + h > clip_y1) h = clip_y1 - y;
+    if (h <= 0) return;
+    dirty(y, y + h);
     for (int yy = y; yy < y + h; yy++) {
         u16 *p = &FB[yy * SCREEN_W + x];
         for (int i = 0; i < w; i++) p[i] = c;
@@ -135,7 +155,21 @@ int gfx_text(const Font *f, int x, int y, const char *s, u16 c, int max_x) {
     return x;
 }
 
+void gfx_clip(int y0, int y1) {
+    clip_y0 = y0 < 0 ? 0 : y0;
+    clip_y1 = y1 > SCREEN_H ? SCREEN_H : y1;
+}
+
+void gfx_present(void) {
+    if (dirty_y0 >= dirty_y1) return;
+    int n = (dirty_y1 - dirty_y0) * SCREEN_W / 2;      // 32-bit words
+    DMA3COPY(&back[dirty_y0 * SCREEN_W], &VRAM_FB[dirty_y0 * SCREEN_W], DMA32 | DMA_IMMEDIATE | n);
+    dirty_y0 = SCREEN_H;
+    dirty_y1 = 0;
+}
+
 void gfx_fade_in(void) {
+    gfx_present();
     for (int k = 16; k >= 0; k -= 2) {
         VBlankIntrWait();
         REG_BLD_Y = k;
@@ -143,6 +177,7 @@ void gfx_fade_in(void) {
 }
 
 void gfx_fade_out(void) {
+    gfx_present();
     for (int k = 0; k <= 16; k += 2) {
         VBlankIntrWait();
         REG_BLD_Y = k;

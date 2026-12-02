@@ -28,6 +28,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=EZFlash2Writer-{#Version}-win-x64-setup
 SetupIconFile=icon.ico
+LicenseFile=..\LICENSE
 UninstallDisplayIcon={app}\EZFlash2Writer.exe
 WizardStyle=modern
 Compression=lzma2/max
@@ -46,6 +47,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\EZFlash2Writer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "zadig.exe"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "zadig.ini"; DestDir: "{app}\driver"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; a new version replaces the whole program folder (old Qt or Python files must not stay behind)

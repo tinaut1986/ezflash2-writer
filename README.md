@@ -12,14 +12,28 @@ EZ-Flash II, and also reads and writes **original cartridges**: dump the ROM, ba
 
 - Shows the games on the cart (menu name, title, code, size, position) and how full it is; the usage bar marks
   the selected game, and clicking a part of it selects that game.
-- **Add a game.** Games that save with FLASH or EEPROM are adapted to save in the cart's battery SRAM, as
-  EZClient did (FLASH, FLASH512, FLASH1M and EEPROM libraries; EEPROM_V111 is not supported).
+- **Add games**, one or several at once (also by dropping ROM files on the window): the *Añadir juegos* window
+  shows each game, its menu name (editable), where it will go and whether it fits. Each ROM can take an
+  **IPS, UPS or BPS patch** (translations, hacks; UPS and BPS are checked against the ROM they are made for).
+  Games that save with FLASH or EEPROM are adapted to save in the cart's battery SRAM, as EZClient did
+  (FLASH, FLASH512, FLASH1M and EEPROM libraries; EEPROM_V111 is not supported).
 - **Remove a game**: its space becomes a free gap that the next game that fits will use. **Compact** moves the
   games together so all the free space ends up at the end; their saves move with them.
-- **Export / import a game's save** (`.sav`) from the row of the selected game or the right-click menu.
+- **Export / import a game's save** (`.sav`) from the row of the selected game or the right-click menu;
+  **Herramientas > Exportar todas las partidas** saves every game's `.sav` and the whole SRAM at once.
 - **Own loader** (on by default): a menu for the GBA with a light theme, readable on a GBA without a backlight,
-  that hides free gaps. It replaces the EZLoader in the same space, so no game moves.
+  that hides free gaps. It replaces the EZLoader in the same space, so no game moves. **SELECT** opens its
+  settings: the cart's **date and time** (the clock games such as Pokémon Ruby/Sapphire/Emerald use) and the
+  **language** (Spanish, English, French, German, Italian, Portuguese; kept in the last 4 KiB of the SRAM,
+  which is why saves can use 252 of the 256 KiB). The app gives it its own language when it installs it.
+- **Cartridge clock** (Herramientas > Reloj de la tarjeta): read the clock of the EZ-Flash II or of an original
+  cart and set it to the PC's time (which also clears the "battery has run dry" flag games show).
 - **Full backup** of the cart (32 MB and the 256 KiB of saves, read twice and compared) and **export of the ROMs**.
+
+**Box art and game details** (optional, Ajustes > General): from libretro's public databases (No-Intro list
+and libretro-thumbnails, downloaded from GitHub and kept on the PC): the full name and region in the list; box
+art, title screen, an in-game picture (click to enlarge), genre, developer, year and players in a side panel;
+menu names and export file names from the real game name. An original cart's dump is checked against No-Intro.
 
 **Original cartridges**
 
@@ -70,7 +84,8 @@ tells you and opens the release page. Beta versions are optional.
 ## Using it
 
 1. Plug in the writer. The app loads its firmware (the device reconnects once) and shows *Grabador listo*.
-2. Insert a cartridge and click **Leer tarjeta**.
+2. Insert a cartridge: the app notices it and reads it (and empties the list when it comes out; Ajustes >
+   General). **Leer tarjeta** reads it again by hand.
 3. Select a game: the row under the usage bar shows what you can do with it (also on right click).
    **Añadir juego…** adds a ROM; **Herramientas** has the full backup, restoring a snapshot, compacting, the
    contact test and the snapshot folder.
@@ -149,7 +164,13 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
 
 ## Third-party material
 
-- `ezflash2/freezetool_blocks.json`: EZClient command blocks captured by Free EZ Tool (GPLv2).
+- [Free EZ Tool](https://freezetool.sourceforge.net/) (J. Panczyk, GPLv2) was used to confirm the writer's protocol;
+  none of its code or data is in this project.
 - The Windows installer includes [Zadig](https://github.com/pbatard/libwdi) (GPLv3), unchanged.
 - The loader's fonts are rasterised from DejaVu (Bitstream Vera licence).
 - EZClient's own firmware and drivers are not distributed: the app extracts the firmware from your copy.
+
+## License
+
+[MIT](LICENSE), © 2026 Tinaut1986. The Windows installer also carries Zadig, and the app uses Qt for Python
+and libusb, under their own licences: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

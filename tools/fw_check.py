@@ -67,7 +67,7 @@ def main():
     try:
         # single halfword reads (0x1A)
         hws = [0, 1, 0x2, 0x58, 0x5E, 0xFFFF, 0x10000, 0x10001, 0x7FFFF, 0xC60000]
-        res['r16'] = {f'{a:#x}': c._run([[0x1A, a & 0xFF, (a >> 8) & 0xFF, a >> 16]])[0].hex() for a in hws}
+        res['r16'] = {f'{a:#x}': c._read16(a).to_bytes(2, 'little').hex() for a in hws}
         print('0x1A reads:', res['r16'])
 
         # sequential reads (0x01), speed

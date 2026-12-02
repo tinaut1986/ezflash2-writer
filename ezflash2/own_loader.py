@@ -70,3 +70,30 @@ def save_original(data):
     if not p.exists():
         p.write_bytes(data)
     return p
+
+
+# --- the loader's settings block (loader/source/settings.c) ---------------------------------------
+SETTINGS_OFFSET = 0x3F000                 # the last 4 KiB unit of the SRAM, kept free of saves (addgame.SRAM_UNITS)
+LOADER_LANGUAGES = ['es', 'en', 'fr', 'de', 'it', 'pt']   # the order of tools/build_lang.py
+
+
+def settings_block(language):
+    b = bytearray(b'EZ2S') + bytes([1, LOADER_LANGUAGES.index(language) if language in LOADER_LANGUAGES else 1, 0xFF])
+    b.append(sum(b) & 0xFF)
+    return bytes(b) + b'\xff' * (0x1000 - len(b))
+
+
+def write_settings(cart, items, language):
+    """Give the loader its starting language: write the settings block if the last SRAM unit is free (no save
+    reaches it) and still empty. Settings already there (chosen on the GBA) are kept. Returns what happened:
+    'written', 'kept', 'full' (a save uses that unit) or 'busy' (unknown data there: not touched)."""
+    if sum(it.save_units for it in items[1:]) > SETTINGS_OFFSET // 0x1000:
+        return 'full'
+    sram = cart.read_sram()
+    unit = sram[SETTINGS_OFFSET:SETTINGS_OFFSET + 0x1000]
+    if unit[:4] == b'EZ2S':
+        return 'kept'
+    if unit != b'\xff' * 0x1000:
+        return 'busy'
+    cart.write_sram(SETTINGS_OFFSET, settings_block(language))
+    return 'written'

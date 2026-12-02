@@ -82,8 +82,13 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
   phase (`EZCart.read` does this). Retail carts count across the boundary, so a retail dump can look fine.
   Two identical passes do not catch this; backups now also compare 256 independent 64-byte reads.
 
-- Detection + setup = Free EZ Tool's capture of EZClient (`ezcart.EZCart.open`): reply words 14-17 of the
-  detect block are `1222 0022 1222 0022` when the cart is present.
+- Detection (`cart.EZCart.open`, since 2026-12-02 our own sequence): page 0 (`0x09880000` register), flash
+  commands on (`0x09C40000 = 0x15FF`), then AMD autoselect on each chip (`AA`@`0xAAA`, `55`@`0x554`, `90`@`0xAAA`
+  for the even chip; `0xAAB`/`0x555` for the odd one) and read the device-ID words: halfwords `0x1C`/`0x1E` and
+  `0x1D`/`0x1F` read `0x2212 0x2200 0x2212 0x2200` on an EZ-Flash II; `F0` back to reading. EZClient sends a
+  longer block that also probes other chip types, and a 281-command block to halfwords `0x52`-`0x54`; neither
+  is needed: detection, reads, erases and programs work without them (checked on hardware 2026-12-02, also
+  after unplugging the writer).
 - The loader list: each item has a GBA header; size in 32 KiB blocks at `0xB8` (LE16), `0xBE` = `0xCE`
   (more items follow) or `0xCF` (last item). Items are stored trimmed.
 - Card content: EZLoader (96 KiB), FF6 Advance BZ6P (trimmed), Pokemon Leaf Green BPGS (trimmed); the rest of
@@ -93,17 +98,17 @@ Backup path (`0x416B80`): page select (+0x48), +0x3C, flash reset (+0x1C), +0x40
 - Contact quality matters: dirty edge contacts gave non-repeatable reads on every AD line; isopropyl alcohol fixed it.
   Always compare two passes.
 
-## Writing (confirmed on hardware 2026-12-01, tools/write_test.py)
+## Writing (confirmed on hardware 2026-12-01; now tools/fw_write_test.py)
 
 First test, in the free block `0xC6` (0x18C0000): erase 0.61 s per 128 KiB, 32 KiB programmed and read
 back identical in under a second, the rest of the cart unchanged.
 
-Sources: firmware `0x037B` / `0x114A` / `0x14E6`, Free EZ Tool `ezwrite_doerase`, `ezwrite_dowrite`,
-`ezwrite_write`, `ezwrite_multiwrite` (USB captures of EZClient).
+Sources: the original firmware (`0x037B` / `0x114A` / `0x14E6`) and EZClient; Free EZ Tool's notes on
+EZClient's USB traffic were used to confirm them.
 
 The flash is AMD command set (MirrorBit style, write buffer). Commands go to halfword addresses `0xAAA`/`0x554`
 and `0xAAB`/`0x555` (the two chips), data in the low byte. Inside a session (0x05), with `0x09C40000 = 0x15FF`
-and the AMD reset block (`cb4`) sent first.
+and an AMD reset sent first (`cart.EZCart.amd_reset`: `AA`, `55`, `F0` with the unlock cycles, to each chip).
 
 **Erase** (per 128 KiB block `i`, halfword address `i << 16`):
 
@@ -116,7 +121,7 @@ poll 0x1A at (i<<16) every 100 ms until FFFF, then read (i<<16)+0/+1 again
 **Program** 32 KiB at byte offset `o` (32 KiB aligned): command `02 00 lo hi 66` on EP 0x04 where
 `(hi << 16 | lo << 8)` is the halfword address (`o / 2`), then 0x8000 bytes on EP 0x02. Firmware mode 0x66,
 per 64-byte packet: wait ready (toggle poll, `0x114A`), unlock (`0x14E6`), `0x25` (write to buffer),
-count `0x0F`, 32 halfwords, `0x29` (program buffer). Send `cb4` before each 32 KiB block.
+count `0x0F`, 32 halfwords, `0x29` (program buffer). Send an AMD reset before each 32 KiB block.
 
 **Loader list** (fields in each item's GBA header, found in the owner's backup):
 
@@ -179,6 +184,7 @@ New commands:
 ## Still open
 
 - Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.
-- What the cb3 block (halfwords 0x52-0x54, 0x62/0x64) talks to (CPLD or RTC).
+- What EZClient's 281-command block to halfwords 0x52-0x54 / 0x62-0x64 talks to (CPLD or RTC); the app does
+  not need it.
 - Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.
 - Confirm SRAM, register writes and the EZ-Flash itself on hardware (so far only a plain retail cart was read).

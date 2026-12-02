@@ -124,15 +124,16 @@ class Plan:
     head_block: object = None
 
 
-SRAM_UNITS = 64              # 256 KiB of battery SRAM in 4 KiB units; the window register wraps after it
+SRAM_UNITS = 63              # 256 KiB of battery SRAM in 4 KiB units (the window register wraps after 64);
+                             # the last unit holds the own loader's settings (own_loader.SETTINGS_OFFSET)
 
 
 def check_save_space(used_units, need_units):
     """Saves are kept one after another in the cart's SRAM: a new one must fit after the others, or the
     game's window would wrap round onto the first games' saves."""
     if used_units + need_units > SRAM_UNITS:
-        raise AddGameError(tr('No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los 256 KB '
-                              'de la tarjeta.', need=need_units * 4, free=max(0, SRAM_UNITS - used_units) * 4))
+        raise AddGameError(tr('No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los 252 KB '
+                              'para partidas de la tarjeta.', need=need_units * 4, free=max(0, SRAM_UNITS - used_units) * 4))
 
 
 def plan(cart, game, items):

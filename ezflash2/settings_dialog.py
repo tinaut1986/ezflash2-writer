@@ -12,6 +12,8 @@ from .paths import documents_dir, downloads_dir
 from .i18n import LANGUAGES, tr
 DEFAULTS = {
     'language': 'es',
+    'auto_read': True,          # read the cart by itself when one goes in or comes out
+    'online_info': False,       # box art and game data from libretro (gamedb.py): asks the network, so opt-in
     'theme': 'system',          # system | dark | light (theme.py)
     'accent': 'blue',
     'snap_keep': 10,
@@ -100,6 +102,12 @@ class SettingsDialog(QDialog):
             self.accent.addItem(name, code)
         self.accent.setCurrentIndex(max(0, self.accent.findData(get(self.settings, 'accent'))))
         f.addRow(tr('Color de acento'), _left(self.accent))
+        self.auto_read = QCheckBox(tr('Leer la tarjeta sola al meterla o sacarla'))
+        self.auto_read.setChecked(get(self.settings, 'auto_read'))
+        f.addRow('', self.auto_read)
+        self.online_info = QCheckBox(tr('Carátulas e información de los juegos (libretro, se descargan de GitHub)'))
+        self.online_info.setChecked(get(self.settings, 'online_info'))
+        f.addRow('', self.online_info)
         # preview while choosing; Cancelar puts the saved theme back
         self.theme.currentIndexChanged.connect(self._preview_theme)
         self.accent.currentIndexChanged.connect(self._preview_theme)
@@ -222,6 +230,8 @@ class SettingsDialog(QDialog):
     def save(self):
         self.language_changed = self.lang.currentData() != get(self.settings, 'language')
         self.settings.setValue('language', self.lang.currentData())
+        self.settings.setValue('auto_read', self.auto_read.isChecked())
+        self.settings.setValue('online_info', self.online_info.isChecked())
         self.settings.setValue('theme', self.theme.currentData())
         self.settings.setValue('accent', self.accent.currentData())
         self.settings.setValue('snap_dir', self.snap_dir.text().strip() or default_snap_dir())

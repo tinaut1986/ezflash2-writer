@@ -132,6 +132,14 @@ QMenu::item:disabled {{ color: {t['disabled_text']}; }}
 QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px 6px; }}
 QToolTip {{ background: {t['card']}; color: {t['text']}; border: 1px solid {t['border']}; padding: 4px; }}
 QSplitter::handle {{ background: transparent; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {t['button_border']}; border-radius: 3px; min-height: 24px; }}
+QScrollBar::handle:horizontal {{ background: {t['button_border']}; border-radius: 3px; min-width: 24px; }}
+QScrollBar::handle:hover {{ background: {t['button_hover_border']}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QFrame#infopanel {{ background: {t['grid']}; border: 1px solid {t['border']}; border-radius: 8px; }}
 """
 
 

@@ -96,7 +96,7 @@ def backup(out_dir,size=32 * MIB, progress=None, cancelled=lambda: False, cart=N
     return out
 
 
-def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=None):
+def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=None, names=None):
     """Read the given loader items from the cart (twice, compared) and save each as .gba."""
     total = sum(it.size for it in items) * 2
     done = 0
@@ -127,7 +127,7 @@ def export_items(items, out_dir, progress=None, cancelled=lambda: False, cart=No
             if bad:
                 raise BackupError(tr('«{name}»: {n} lecturas sueltas no coinciden (primera en {first}). '
                                      'No se ha guardado.', name=it.title, n=len(bad), first=f'0x{bad[0]:07X}'))
-            name =re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
+            name = (names or {}).get(it.offset) or re.sub(r'[^A-Za-z0-9 ._-]', '_', f'{it.title} {it.code}'.strip()) + '.gba'
             path = pathlib.Path(out_dir) / name
             path.write_bytes(reads[0])
             saved.append(path)

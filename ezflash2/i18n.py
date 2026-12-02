@@ -15,6 +15,10 @@ _table = {}
 _lang = 'es'
 
 
+def current_language():
+    return _lang
+
+
 def set_language(code):
     global _table, _lang
     _lang = code

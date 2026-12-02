@@ -1,16 +1,21 @@
-"""EZ-Flash II (Power Star) cart access on top of usbdev.Writer: detect, page select, item list.
+"""EZ-Flash II (Power Star) cart access on top of usbdev.Writer: detect, page select, item list, SRAM.
 
-Sequences come from EZClient (static analysis) and Free EZ Tool's USB capture of it
-(freezetool_blocks.json). Read-only: no erase/program commands are sent.
+The register unlock and the page/mode registers come from EZClient (static analysis). The flash is the AMD
+command set on two chips side by side, one on the even halfword addresses and one on the odd ones: the
+standard command cycles (AA at 0xAAA/0xAAB, 55 at 0x554/0x555, then the command) reach both.
+No erase/program commands are sent here (flash.py does that).
 """
-import json
 import time
 import pathlib
 from dataclasses import dataclass
 from .usbdev import Writer, EP_REPLY, MIB
 from .i18n import tr
 
-BLOCKS = json.load(open(pathlib.Path(__file__).resolve().parent / 'freezetool_blocks.json'))['blocks']
+# AMD command cycles for each of the two chips: (first unlock address, second unlock address)
+CHIPS = ((0xAAA, 0x554), (0xAAB, 0x555))
+# What the two chips answer in ID (autoselect) mode at device-ID words 0x0E/0x0F of each chip (halfword
+# addresses 0x1C/0x1E for the even chip, 0x1D/0x1F for the odd one), as read on an EZ-Flash II.
+EZ_FLASH_IDS = (0x2212, 0x2200, 0x2212, 0x2200)
 PAGE = 32 * MIB
 BLOCK = 32 * 1024  # loader list unit
 WINDOW = 128 * 1024  # sequential reads wrap here (cart counter covers A1-A16 only)
@@ -30,6 +35,18 @@ class Item:
     @property
     def is_gap(self):
         return self.code == 'FREE'      # a free gap item (see gaps.py)
+
+
+def header_sig(w):
+    """What is in the slot, from reading the first 256 bytes twice (reads only, safe for any cart):
+    'none' when nothing answers (all 00 or all FF), None when the two reads differ (a cart going in, a bad
+    contact), else the bytes themselves. The writer must be in a session (command 05)."""
+    a = w.read(0, 0x100)
+    if a != w.read(0, 0x100):
+        return None
+    if a.count(a[0]) == len(a) and a[0] in (0x00, 0xFF):
+        return 'none'
+    return a
 
 
 def parse_header(off, h):
@@ -68,13 +85,37 @@ class EZCart:
         self.original = None
 
     # --- low level ----------------------------------------------------------------
-    def _run(self, block):
-        out = []
-        for p in block:
-            self.w.cmd(p, settle=0)
-            if p[0] == 0x1A:
-                out.append(bytes(self.w.dev.read(EP_REPLY, 64, timeout=1000))[:2])
-        return out
+    def _write16(self, hw, value):
+        """One bus write cycle at halfword address hw (command 0x19)."""
+        self.w.cmd([0x19, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16, value & 0xFF, value >> 8], settle=0)
+
+    def _read16(self, hw):
+        """One bus read cycle at halfword address hw (command 0x1A, reply on EP 0x84)."""
+        self.w.cmd([0x1A, hw & 0xFF, (hw >> 8) & 0xFF, hw >> 16], settle=0)
+        r = bytes(self.w.dev.read(EP_REPLY, 64, timeout=1000))
+        return r[0] | r[1] << 8
+
+    def amd_reset(self):
+        """Both flash chips back to reading the array (AMD: AA, 55, F0 with the unlock cycles, which also
+        works in the middle of a command sequence)."""
+        for a, _ in CHIPS:
+            self._write16(a, 0xAA)
+        for _, b in CHIPS:
+            self._write16(b, 0x55)
+        for a, _ in CHIPS:
+            self._write16(a, 0xF0)
+
+    def flash_ids(self):
+        """The device-ID words of both chips (AMD autoselect: AA, 55, 90), then back to reading the array.
+        Needs flash commands enabled (register 0x09C40000 = 0x15FF)."""
+        ids = []
+        for (a, b), reads in zip(CHIPS, ((0x1C, 0x1E), (0x1D, 0x1F))):
+            self._write16(a, 0xAA)
+            self._write16(b, 0x55)
+            self._write16(a, 0x90)
+            ids += [self._read16(r) for r in reads]
+            self._write16(a, 0xF0)
+        return tuple(ids)
 
     def _reg(self, hw_addr_hi, value):
         """Register write with the unlock sequence; hw_addr_hi = bits 16-23 of the halfword address."""
@@ -99,11 +140,12 @@ class EZCart:
         if self.original:
             return False                    # the session stays open for the caller's reads
         w.cmd(b'\x06')
-        w.cmd(b'\x05'); self._reg(0xC4, 0); self._reg(0xE2, 0x15FF); w.cmd(b'\x06')
-        r = self._run(BLOCKS['cb2_detect'])
-        present = [x.hex() for x in r[14:18]] == ['1222', '0022', '1222', '0022']
-        self._reg(0xE2, 0xD2FF)
-        w.cmd(b'\x05'); self._run(BLOCKS['cb3']); w.cmd(b'\x06')
+        w.cmd(b'\x05')
+        self._reg(0xC4, 0)                  # page 0
+        self._reg(0xE2, 0x15FF)             # flash commands on
+        present = self.flash_ids() == EZ_FLASH_IDS
+        self._reg(0xE2, 0xD2FF)             # flash commands off
+        w.cmd(b'\x06')
         w.cmd(b'\x05')
         self.select_page(0)
         return present
@@ -125,7 +167,7 @@ class EZCart:
         """Make 32 MB page `page` (0-3) visible at 0x08000000."""
         self._reg(0xC4, page * (PAGE >> 15))
         self._reg(0xE2, 0x15FF)
-        self._run(BLOCKS['cb4_amd_reset'])
+        self.amd_reset()
         self._reg(0xE2, 0xD2FF)
         self.page = page
 

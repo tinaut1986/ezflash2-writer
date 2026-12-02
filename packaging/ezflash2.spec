@@ -10,8 +10,9 @@ sys.path.insert(0, str(ROOT))
 from ezflash2 import __version__  # noqa: E402
 
 datas = [(str(PKG / name), 'ezflash2') for name in (
-    'ezwriter_open.hex', 'freezetool_blocks.json', 'gap_stub.bin', 'icon.png', 'own_loader.gba', 'save_patch.bin')]
+    'ezwriter_open.hex', 'gap_stub.bin', 'icon.png', 'own_loader.gba', 'save_patch.bin')]
 datas.append((str(PKG / 'locale'), 'ezflash2/locale'))
+datas += [(str(ROOT / 'LICENSE'), '.'), (str(ROOT / 'THIRD-PARTY-NOTICES.md'), '.')]
 
 # Qt modules the app does not use (it needs QtCore, QtGui, QtWidgets)
 unused_qt = ['Qt3DAnimation', 'Qt3DCore', 'Qt3DExtras', 'Qt3DInput', 'Qt3DLogic', 'Qt3DRender', 'QtBluetooth',

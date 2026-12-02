@@ -24,13 +24,21 @@
  *   32 blk cnt            erase cnt 128 KiB blocks from block blk (both chips); runs in the
  *                         background and replies "ER", status, blocks done, failed block when done
  *   33 lo hi n0 n1        SRAM read of n 64-byte packets on EP 0x82
+ *   34 a0 a1 a2 no ni b.. serial EEPROM of an original cart: one address phase at halfword a, then,
+ *                         with /CS held low, `no` write cycles carrying one bit each on D0 (bits
+ *                         from b.., most significant first) and `ni` read cycles; replies "EE", ni,
+ *                         then the bits read from D0, packed most significant first
+ *   35 lo hi              FLASH save chip of an original cart: program the bytes that follow on
+ *                         EP 0x02 from /CS2 address hi:lo (AA 55 A0 data per byte, then wait until
+ *                         the byte reads back; FF bytes are skipped: the chip must be erased first).
+ *                         Status byte 12 counts bytes that did not program (it stops at 255).
  *
  * Build: python firmware/build.py (SDCC). Code must stay below 0x1B40 (AN2131 program RAM).
  */
 #include <stdint.h>
 
 #define FW_MAJOR 1
-#define FW_MINOR 2
+#define FW_MINOR 4
 #ifndef RENUM_MS
 #define RENUM_MS 1500               /* disconnected time at start-up (shorter for the simulator) */
 #endif
@@ -262,6 +270,95 @@ static void write16(uint8_t hi, uint8_t mid, uint8_t lo, uint8_t dlo, uint8_t dh
     OUTC = C_CS_WR;
     OUTC = C_CS;
     OUTC = C_IDLE;
+}
+
+/* Command 0x34: bits out and in on D0 with /CS low the whole time, as a GBA DMA to the EEPROM does
+ * (the EEPROM forgets a half-sent request when /CS goes high). */
+static void eeprom_xfer(void)
+{
+    uint8_t nout = OUT4BUF[4], nin = OUT4BUF[5], i, v;
+    for (i = 0; i < 64; i++)
+        IN4BUF[i] = 0;
+    bus_out();
+    address(OUT4BUF[3], OUT4BUF[2], OUT4BUF[1]);
+    OUTB = 0;
+    for (i = 0; i < nout; i++) {               /* up to 255 bits: 32 bytes from OUT4BUF[6] */
+        v = OUT4BUF[6 + (i >> 3)] << (i & 7);
+        OUTA = v & 0x80 ? 1 : 0;
+        OUTC = C_CS_WR;
+        OUTC = C_CS;
+    }
+    bus_in();
+    OUTC = C_CS_IN;
+    for (i = 0; i < nin; i++) {                /* up to 255 bits: 32 bytes from IN4BUF[3] */
+        OUTC = C_CS_RD_IN;
+        v = PINSA;
+        OUTC = C_CS_IN;
+        if (v & 1)
+            IN4BUF[3 + (i >> 3)] |= 0x80 >> (i & 7);
+    }
+    OUTC = C_IDLE_IN;
+    IN4BUF[0] = 'E';
+    IN4BUF[1] = 'E';
+    IN4BUF[2] = nin;
+    IN4BC = 64;
+}
+
+/* ---- /CS2 bus (SRAM / FLASH save chips) ---------------------------------------------------- */
+
+static uint8_t flash_fail;      /* bytes that did not program since the last 0x35 command */
+
+static void cs2_write(uint8_t lo, uint8_t hi, uint8_t v)
+{
+    OEA = 0xFF;
+    OEB = 0xFF;
+    OUTC = C_IDLE;
+    latch_hi(v);                    /* the byte goes into the latch that drives D0-D7 */
+    OUTA = lo;
+    OUTB = hi;
+    OUTC = C_CS2;
+    OUTC = C_CS2_WR;
+    OUTC = C_CS2;
+    OUTC = C_IDLE;
+}
+
+static uint8_t cs2_read(uint8_t lo, uint8_t hi)
+{
+    uint8_t v;
+    OEA = 0xFF;
+    OEB = 0xFF;
+    OUTA = lo;
+    OUTB = hi;
+    OUTC = C_CS2_RDBUS;
+    OUTC = C_CS2_RD;
+    v = EXTBUS;
+    OUTC = C_LATCH_HI;
+    OUTC = C_IDLE;
+    return v;
+}
+
+/* Program n bytes of OUT2BUF at sram_hi:sram_lo (command 0x35). Each byte: the AMD-style program
+ * command, then read it back until it matches (a few tens of microseconds; ~4 ms at most). */
+static void flash_program_bytes(uint8_t n)
+{
+    uint8_t i, v;
+    uint16_t tries;
+    for (i = 0; i < n; i++) {
+        v = OUT2BUF[i];
+        if (v != 0xFF && flash_fail != 0xFF) {
+            cs2_write(0x55, 0x55, 0xAA);
+            cs2_write(0xAA, 0x2A, 0x55);
+            cs2_write(0x55, 0x55, 0xA0);
+            cs2_write(sram_lo, sram_hi, v);
+            for (tries = 2000; tries; tries--)
+                if (cs2_read(sram_lo, sram_hi) == v)
+                    break;
+            if (!tries)
+                flash_fail++;
+        }
+        if (++sram_lo == 0)
+            sram_hi++;
+    }
 }
 
 /* Unarm both buffers of the paired EP2 IN before a new stream (as the original does). */
@@ -729,6 +826,8 @@ static uint8_t ep2_out_data(void)
 {
     if (mode == 0x04) {
         sram_write(OUT2BC);
+    } else if (mode == 0x35) {
+        flash_program_bytes(OUT2BC);
     } else if (mode == 0x66) {
         if (!program_ready())
             return 0;
@@ -754,6 +853,7 @@ static void status_reply(void)
     IN4BUF[7] = (erase_active ? 1 : 0) | (prog_pending ? 2 : 0) | (stream_left ? 4 : 0) | (fast_loops ? 8 : 0);
     IN4BUF[8] = (uint8_t)sessions;
     IN4BUF[9] = erase_status;
+    IN4BUF[12] = flash_fail;
     IN4BUF[10] = erase_done;
     IN4BUF[11] = erase_failed;
     IN4BC = 64;
@@ -795,6 +895,12 @@ static void command(void)           /* a command packet arrived on EP 0x04 */
         OUTC = C_IDLE;
         sram_packet();
         IN2BC = 64;
+        break;
+    case 0x35:                      /* FLASH save program; data follows on EP 0x02 */
+        sram_lo = OUT4BUF[1];
+        sram_hi = OUT4BUF[2];
+        flash_fail = 0;
+        OUTC = C_IDLE;
         break;
     case 0x04:                      /* SRAM write; data follows on EP 0x02 */
         bus_out();
@@ -877,6 +983,9 @@ static void command(void)           /* a command packet arrived on EP 0x04 */
         erase_active = erase_left != 0;
         if (!erase_active)
             erase_reply();
+        break;
+    case 0x34:                      /* serial EEPROM transfer (original carts) */
+        eeprom_xfer();
         break;
     case 0x33:                      /* counted SRAM read */
         bus_out();
@@ -1059,7 +1168,7 @@ static void renumerate(void)
 static uint8_t bus_in_use(void)
 {
     return stream_left || erase_active || prog_pending
-        || mode == 0x01 || mode == 0x03 || mode == 0x04 || mode == 0x66;
+        || mode == 0x01 || mode == 0x03 || mode == 0x04 || mode == 0x35 || mode == 0x66;
 }
 
 void main(void)

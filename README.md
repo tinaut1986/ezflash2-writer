@@ -27,6 +27,13 @@ whose 32-bit unsigned drivers do not load on current Windows.
   SRAM as a `.sav` file, or a `.sav` written back into it (a smaller file is padded with FF; a snapshot of the
   SRAM is taken first, and the write is checked against the whole SRAM before and after). SRAM and FLASH games
   keep the chip's layout; games patched from EEPROM keep the 8-byte blocks byte-reversed (GBATA layout).
+- **Original cartridges** (`ezflash2/original.py`): recognised from the header alone, before anything is
+  written (the EZ-Flash detection writes to addresses that are an original cart's EEPROM range). The ROM
+  size is found where reads stop looking like ROM; **Export ROM** reads it twice and compares. The save
+  type comes from the library name in the ROM. Saves export and import: SRAM; EEPROM (512 B / 8 KiB, size
+  detected) with firmware 1.3 (command `34`); FLASH 64/128 KiB with firmware 1.4 (command `35`: chip erase,
+  then each byte programmed and checked; Atmel chips are not done yet). A copy of the cart's save is kept
+  before an import. Tested: Super Mario Advance (EEPROM 512 B), Golden Sun (FLASH, SST 39VF512).
 - The usage bar outlines the selected games and fades the rest; clicking a part selects its row.
 - **Remove any game**: later games move up to close the gap and their saves move with them in SRAM.
   **Restore snapshot** undoes any edit.

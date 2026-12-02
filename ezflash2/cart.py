@@ -65,6 +65,7 @@ class EZCart:
     def __init__(self, writer=None):
         self.w = writer or Writer()
         self.page = None
+        self.original = None
 
     # --- low level ----------------------------------------------------------------
     def _run(self, block):
@@ -86,8 +87,18 @@ class EZCart:
     # --- public -------------------------------------------------------------------
     def open(self):
         """Detect the cart (EZClient's sequence) and leave a session open with page 0 visible.
-        Returns True if the cart answered like an EZ-Flash II."""
+        Returns True if the cart answered like an EZ-Flash II.
+
+        An original (retail) cart is recognised first from its header, only reading: the detection below
+        writes to EZ-Flash registers whose addresses are in an original cart's EEPROM range. Then
+        self.original holds its header info, nothing is written and the result is False."""
+        from .original import identify     # (original imports this module)
         w = self.w
+        w.cmd(b'\x05')
+        self.original = identify(w)
+        if self.original:
+            return False                    # the session stays open for the caller's reads
+        w.cmd(b'\x06')
         w.cmd(b'\x05'); self._reg(0xC4, 0); self._reg(0xE2, 0x15FF); w.cmd(b'\x06')
         r = self._run(BLOCKS['cb2_detect'])
         present = [x.hex() for x in r[14:18]] == ['1222', '0022', '1222', '0022']

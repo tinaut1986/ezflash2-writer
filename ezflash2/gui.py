@@ -31,7 +31,7 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gaps, own_loader, saves
+from . import gaps, original, own_loader, saves
 from .flash import ERASE
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
@@ -263,6 +263,9 @@ class Worker(QObject):
     def job_scan(self, _):
         with EZCart() as c:
             if not c.present:
+                if c.original:
+                    info = dict(c.original, size=original.rom_size(c.w))
+                    return {'present': False, 'items': [], 'original': info}
                 return {'present': False, 'items': []}
             items = c.items()
             return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1)}
@@ -475,6 +478,92 @@ class Worker(QObject):
         finally:
             c.close()
 
+    # --- original (retail) carts ---
+    def _open_original(self, info):
+        """An open cart that must be the same original cart as `info` (title, code, header checksum)."""
+        c = EZCart()
+        c.present = c.open()
+        o = c.original
+        if not o or (o['code'], o['complement'], o['title']) != (info['code'], info['complement'], info['title']):
+            c.close()
+            raise BackupError(tr('El cartucho ha cambiado; vuelve a leerlo.'))
+        return c
+
+    _save_types = {}    # (code, header checksum, title) -> (label, library): found once per cart
+
+    def _save_type(self, c, info):
+        key = (info['code'], info['complement'], info['title'])
+        if 'save' not in info and key in self._save_types:
+            info['save'], info['lib'] = self._save_types[key]
+        if 'save' not in info:
+            label, lib = original.find_save_type(
+                c.w, info['size'], lambda d, t: self._prog(d, t, tr('Buscando el tipo de partida')))
+            info['save'], info['lib'] = label, lib
+            self.log.emit(tr('Tipo de partida: {lib}', lib=lib or tr('ninguna')))
+        self._save_types[key] = (info['save'], info['lib'])
+        return info['save']
+
+    def job_orig_rom(self, arg):
+        info, path = arg
+        c = self._open_original(info)
+        try:
+            self._precheck(c)
+            rom = original.read_rom(c.w, info['size'], lambda d, t: self._prog(d, t, tr('Leyendo la ROM')),
+                                    lambda: self._cancel)
+        finally:
+            c.close()
+        pathlib.Path(path).write_bytes(rom)
+        info['save'], info['lib'] = original.save_type(rom)
+        self._save_types[(info['code'], info['complement'], info['title'])] = (info['save'], info['lib'])
+        return {'path': path, 'size': len(rom), 'info': info}
+
+    def job_orig_save_export(self, arg):
+        info, path = arg
+        c = self._open_original(info)
+        try:
+            label = self._save_type(c, info)
+            self._prog(0, 1, tr('Leyendo la partida'))
+            data = original.read_save(c.w, label, lambda d, t: self._prog(d, t, tr('Leyendo la partida')))
+        finally:
+            c.close()
+        pathlib.Path(path).write_bytes(data)
+        return {'path': path, 'size': len(data), 'info': info}
+
+    def job_orig_save_import(self, arg):
+        info, data, snap_dir = arg
+        c = self._open_original(info)
+        try:
+            self._precheck(c)
+            label = self._save_type(c, info)
+            if label not in ('SRAM', 'EEPROM', 'FLASH', 'FLASH512', 'FLASH1M'):
+                raise BackupError(tr('Importar partidas {save} en cartuchos originales todavía no está hecho.',
+                                     save=label or tr('ninguna')))
+            self._prog(0, 1, tr('Copiando la partida que hay en el cartucho'))
+            old = original.read_save(c.w, label, lambda d, t: self._prog(d, t, tr('Copiando la partida que hay en el cartucho')))
+            stamp = time.strftime('%Y-%m-%d_%H%M%S')
+            keep = pathlib.Path(snap_dir) / f'partida-original-{info["code"]}-{stamp}.sav'
+            keep.write_bytes(old)
+            self.log.emit(tr('Partida anterior guardada en {path}', path=keep))
+            if label == 'EEPROM':
+                size = original.eeprom_size_for_import(c.w)
+                data = original.fit_save(data, label, size)
+                original.write_eeprom(c.w, data, lambda d, t: self._prog(d, t, tr('Escribiendo la partida')))
+            elif label == 'SRAM':
+                data = original.fit_save(data, label)
+                self._prog(0, 1, tr('Escribiendo la partida'))
+                original.write_sram(c.w, data)
+            else:
+                data = original.fit_save(data, label)
+                original.write_flash(c.w, data, label, self._prog)
+            self._prog(0, 1, tr('Comprobando la partida'))
+            if original.read_save(c.w, label) != data:
+                raise BackupError(tr('La partida escrita no coincide al leerla. La anterior está en {path}',
+                                     path=keep))
+            self._prog(1, 1, tr('Comprobando la partida'))
+        finally:
+            c.close()
+        return {'title': info['title'], 'snapshot': keep, 'info': info}
+
     def job_restore(self, folder):
         c = self._open_for_write()
         try:
@@ -497,6 +586,7 @@ class MainWindow(QMainWindow):
         self.state = None
         self.items = []
         self.names = []
+        self.original = None            # header info of an original (retail) cart in the writer
 
         self.thread = QThread(self)
         self.worker = Worker()
@@ -658,8 +748,8 @@ class MainWindow(QMainWindow):
         self.scan_btn.setEnabled(ready)
         self.tools_btn.setEnabled(ready)
         self.contacts_act.setEnabled(ready)
-        self.backup_act.setEnabled(ready)
-        self.restore_act.setEnabled(ready)
+        self.backup_act.setEnabled(ready and not self.original)
+        self.restore_act.setEnabled(ready and not self.original)
         self.compact_act.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
         self.add_btn.setEnabled(ready and len(self.items) >= 1)
         self.update_selection_bar(ready)
@@ -671,6 +761,23 @@ class MainWindow(QMainWindow):
 
     def update_selection_bar(self, ready):
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        if self.original:
+            o = self.original
+            show = set()
+            if rows:
+                save = o.get('lib') or (tr('sin partida') if 'save' in o else tr('partida sin comprobar'))
+                text = f'<b>{html.escape(o["title"])}</b> · {html.escape(o["code"])} · {human(o["size"])} · {save}'
+                show = {self.export_btn, self.save_export_btn, self.save_import_btn}
+                if 'save' in o and not o['save']:
+                    show = {self.export_btn}
+            else:
+                text = tr('Selecciona el juego para ver lo que puedes hacer con él.')
+            self.sel_label.setText(text)
+            self.export_btn.setText(tr('Exportar ROM…'))
+            for b in self.sel_buttons:
+                b.setVisible(b in show)
+                b.setEnabled(ready)
+            return
         rows = [r for r in rows if r < len(self.items)]
         show = set()
         if not rows:
@@ -712,6 +819,7 @@ class MainWindow(QMainWindow):
             self.append_log(tr('Estado del grabador: {state}.', state=title))
             if st != 'warm':
                 self.items = []
+                self.original = None
                 self.fill_table()
                 self.cart_detail.setText(tr('Sin leer'))
         self.update_buttons()
@@ -783,8 +891,16 @@ class MainWindow(QMainWindow):
         elif job == 'scan':
             self.items = result['items']
             self.names = result.get('names', [])
+            self.original = result.get('original')
             self.fill_table()
-            if not result['present']:
+            if self.original:
+                o = self.original
+                self.cart_title.setText(tr('Cartucho original'))
+                self.cart_detail.setText(f'{o["title"]} ({o["code"]}) · ' + tr('ROM de {size}', size=human(o['size'])))
+                self.append_log(tr('Cartucho original: {title} ({code}), ROM de {size}.', title=o['title'],
+                                   code=o['code'], size=human(o['size'])))
+                self.table.selectRow(0)
+            elif not result['present']:
                 self.cart_title.setText(tr('Tarjeta'))
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
@@ -798,7 +914,8 @@ class MainWindow(QMainWindow):
                 if in_gaps:
                     detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
                 self.cart_detail.setText(detail)
-            self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
+            if not self.original:
+                self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
         elif job == 'contacts':
             msg = contacts.describe(result)
             self.append_log(msg)
@@ -849,6 +966,21 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, tr('Partida importada'),
                                     tr('La partida de «{name}» está escrita y verificada.', name=result['title'])
                                     + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
+        elif job == 'orig_rom':
+            self.original = result['info']
+            self.append_log(tr('ROM exportada: {path} ({size})', path=result['path'], size=human(result['size'])))
+            self.done_box(tr('ROM exportada'), tr('Las dos lecturas coinciden.') + f'\n\n{result["path"]}',
+                          pathlib.Path(result['path']).parent)
+        elif job == 'orig_save_export':
+            self.original = result['info']
+            self.append_log(tr('Partida exportada: {path} ({size} bytes)', path=result['path'], size=result['size']))
+            self.done_box(tr('Partida exportada'), result['path'], pathlib.Path(result['path']).parent)
+        elif job == 'orig_save_import':
+            self.original = result['info']
+            self.append_log(tr('Partida de «{name}» importada y verificada.', name=result['title']))
+            QMessageBox.information(self, tr('Partida importada'),
+                                    tr('La partida de «{name}» está escrita y verificada.', name=result['title'])
+                                    + '\n\n' + tr('La partida anterior está en {path}', path=result['snapshot']))
         elif job == 'restore':
             self.append_log(tr('Instantánea restaurada ({n} bloque(s) regrabados).', n=result['changed']))
             QMessageBox.information(self, tr('Instantánea restaurada'),
@@ -875,6 +1007,18 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def fill_table(self):
+        if self.original:
+            o = self.original
+            self.table.setRowCount(1)
+            for c, text in enumerate([o['title'], o['title'], o['code'], human(o['size']), '0x0000000', tr('OK')]):
+                cell = QTableWidgetItem(text)
+                if c >= 2:
+                    cell.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(0, c, cell)
+            self.table.item(0, 0).setIcon(self.swatch(item_color(1)))
+            self.usage.set_parts([(o['title'], o['size'], item_color(1))])
+            self.show_selection_in_bar()
+            return
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
             gap = r > 0 and it.is_gap
@@ -933,7 +1077,19 @@ class MainWindow(QMainWindow):
             self.append_log(tr('Copia completa: 32 MB, dos lecturas comparadas (unos 6 minutos)…'))
             self.start('backup', d, progress=True)
 
+    def _original_file_name(self, ext):
+        o = self.original
+        name = ''.join(ch if ch.isalnum() or ch in ' -_.()' else '_' for ch in o['title']).strip() or 'juego'
+        return str(pathlib.Path(self.last_dir()) / f'{name} ({o["code"]}).{ext}')
+
     def export(self):
+        if self.original:
+            path, _ = QFileDialog.getSaveFileName(self, tr('Guardar la ROM'), self._original_file_name('gba'),
+                                                  tr('ROM de GBA') + ' (*.gba)')
+            if path:
+                self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+                self.start('orig_rom', (dict(self.original), path), progress=True)
+            return
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
         items = [self.items[r] for r in rows if r == 0 or not self.items[r].is_gap]
         d = QFileDialog.getExistingDirectory(self, tr('Carpeta para los juegos exportados'), self.last_dir())
@@ -1017,6 +1173,8 @@ class MainWindow(QMainWindow):
     def save_row(self):
         """The selected row if it is a game with a save in the SRAM, else None."""
         r = self.selected_row()
+        if self.original:
+            return 0 if r == 0 and self.original.get('save', True) else None
         if r is None or r == 0 or r >= len(self.items):
             return None
         it = self.items[r]
@@ -1042,6 +1200,14 @@ class MainWindow(QMainWindow):
         r = self.save_row()
         if r is None:
             return
+        if self.original:
+            path, _ = QFileDialog.getSaveFileName(self, tr('Guardar la partida de «{name}»', name=self.original['title']),
+                                                  self._original_file_name('sav'),
+                                                  tr('Partida') + ' (*.sav);;' + tr('Todos los archivos') + ' (*)')
+            if path:
+                self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+                self.start('orig_save_export', (dict(self.original), path), progress=True)
+            return
         name = self.game_name(r)
         safe = ''.join(ch if ch.isalnum() or ch in ' -_.()' else '_' for ch in name).strip() or 'partida'
         path, _ = QFileDialog.getSaveFileName(self, tr('Guardar la partida de «{name}»', name=name),
@@ -1054,6 +1220,9 @@ class MainWindow(QMainWindow):
     def import_save(self):
         r = self.save_row()
         if r is None:
+            return
+        if self.original:
+            self.import_original_save()
             return
         name, it = self.game_name(r), self.items[r]
         path, _ = QFileDialog.getOpenFileName(self, tr('Partida para «{name}»', name=name), self.last_dir(),
@@ -1080,6 +1249,27 @@ class MainWindow(QMainWindow):
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(tr('Importando la partida de «{name}»…', name=name))
             self.start('save_import', (r, it.title, data, self.snap_dir()), progress=True)
+
+    def import_original_save(self):
+        o = self.original
+        path, _ = QFileDialog.getOpenFileName(self, tr('Partida para «{name}»', name=o['title']), self.last_dir(),
+                                              tr('Partida') + ' (*.sav *.srm *.bin);;' + tr('Todos los archivos')
+                                              + ' (*)')
+        if not path:
+            return
+        self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+        try:
+            data = pathlib.Path(path).read_bytes()
+        except OSError as e:
+            QMessageBox.warning(self, tr('No se puede importar'), str(e))
+            return
+        msg = (tr('La partida de «{name}» que hay en el cartucho se sustituirá por', name=o['title']) + f'\n{path}\n\n'
+               + tr('Antes se guarda una copia de la partida que tiene ahora en') + f'\n{self.snap_dir()}\n\n'
+               + tr('¿Importar?'))
+        if QMessageBox.question(self, tr('Importar partida'), msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(tr('Importando la partida de «{name}»…', name=o['title']))
+            self.start('orig_save_import', (dict(o), data, self.snap_dir()), progress=True)
 
     def show_selection_in_bar(self):
         self.usage.set_selected({i.row() for i in self.table.selectionModel().selectedRows()})

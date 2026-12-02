@@ -154,7 +154,8 @@ class Writer:
             raise IOError(f'unexpected status reply {r[:12].hex()}')
         return {'version': f'{r[4]}.{r[5]}', 'flash_timeouts': r[6], 'erasing': bool(r[7] & 1),
                 'programming': bool(r[7] & 2), 'streaming': bool(r[7] & 4), 'sessions': r[8],
-                'erase_status': r[9], 'erase_done': r[10], 'erase_failed': r[11]}
+                'erase_status': r[9], 'erase_done': r[10], 'erase_failed': r[11],
+                'flash_fail': r[12]}
 
     def erase(self, block, count=1, timeout_per_block=15.0):
         """Command 0x32: erase `count` 128 KiB blocks from `block`; the firmware waits for the flash and

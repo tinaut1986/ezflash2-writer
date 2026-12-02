@@ -41,7 +41,11 @@ def test(reads=8, cart=None):
         # high address lines A16-A23 (pins 22-29, byte address bits 17-24): if reading at 1<<k gives the
         # same bytes as at 0, line k is stuck (the header at 0 does not repeat elsewhere on a real cart)
         base = data[0][:64]
-        bad_addr = [(k - 1, k + 5) for k in range(17, 25) if c.w.read(1 << k, 64) == base]
+        limit = 1 << 25
+        if getattr(c, 'original', None):        # past its end an original cart may repeat its ROM
+            from .original import rom_size
+            limit = rom_size(c.w)
+        bad_addr = [(k - 1, k + 5) for k in range(17, 25) if 1 << k < limit and c.w.read(1 << k, 64) == base]
     finally:
         if own:
             c.close()
@@ -49,7 +53,8 @@ def test(reads=8, cart=None):
     per = len(LOGO) // 2 * reads
     bad = [(b, PIN[b], errs[b] / per) for b in range(16) if errs[b]]
     stable = all(d == data[0] for d in data)
-    return {'ok': c.present and stable and not bad and not bad_addr, 'present': c.present, 'stable': stable,
+    known = c.present or bool(getattr(c, 'original', None))     # an EZ-Flash, or an original cart by its header
+    return {'ok': known and stable and not bad and not bad_addr, 'present': known, 'stable': stable,
             'bad_lines': bad, 'bad_addr': bad_addr,
             'title': data[0][0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')}
 

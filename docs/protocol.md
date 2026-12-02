@@ -173,6 +173,8 @@ New commands:
 | `0x31` | `31 a0 a1 a2 n0 n1` | ROM read of exactly n 64-byte packets on EP 0x82, both buffers kept full, no session needed, nothing left armed afterwards. |
 | `0x32` | `32 blk cnt` | Erase `cnt` 128 KiB blocks from `blk` (sequences cb7/cb8, done when both chips read FFFF, ~15 s limit per block). Runs in the background; reply `ER status done failed` on EP 0x84. Other commands wait until it ends, except `0x30`. Needs write mode (`0x09C40000 = 0x15FF`) first, as before. |
 | `0x33` | `33 lo hi n0 n1` | SRAM read of n packets on EP 0x82. |
+| `0x34` | `34 a0 a1 a2 no ni bits…` | (1.3) Serial EEPROM of an original cart: one address phase at halfword a (0xFFFF80 reaches the EEPROM on carts of up to 16 and of 32 MB), then `no` write cycles with one bit each on D0 and `ni` read cycles, /CS low throughout. Reply on EP 0x84: `EE`, ni, the bits read (MSB first). The EEPROM answers a request only after /CS has gone high, as between the GBA's two DMAs: send the request (`11`/`10` + address + data + `0`) in one command and read the 68 answer bits (or the ready bit after a write) in the next. |
+| `0x35` | `35 lo hi` | (1.4) FLASH save chip of an original cart: the bytes that follow on EP 0x02 are programmed from /CS2 address hi:lo (`AA`@5555, `55`@2AAA, `A0`@5555, data, then read back until it matches; FF bytes are skipped, so erase the chip first). Status byte 12 counts bytes that did not program. |
 
 ## Still open
 

@@ -92,9 +92,9 @@ jobs:
             name: windows
           - os: ubuntu-22.04           # older glibc: the AppImage runs on more distributions
             name: linux
-          - os: macos-14               # Apple Silicon
+          - os: macos-15               # Apple Silicon
             name: mac-arm64
-          - os: macos-13               # Intel
+          - os: macos-15-intel         # Intel (the last Intel image GitHub offers)
             name: mac-x64
     runs-on: ${{ matrix.os }}
     env:

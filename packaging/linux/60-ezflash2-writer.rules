@@ -1,0 +1,5 @@
+# EZ-Writer (EZ-Flash II USB writer): let users of the plugdev group (and the logged-in user) open it,
+# before its firmware is loaded (0547:2131) and after (0548:1005).
+#   sudo cp 60-ezflash2-writer.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="usb", ATTR{idVendor}=="0547", ATTR{idProduct}=="2131", MODE="0664", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0548", ATTR{idProduct}=="1005", MODE="0664", GROUP="plugdev", TAG+="uaccess"

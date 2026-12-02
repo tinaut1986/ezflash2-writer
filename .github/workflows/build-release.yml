@@ -1,0 +1,233 @@
+name: Build and release
+
+# Same release scheme as llm-browser: a vX.Y.Z tag builds the packages and publishes a GitHub Release,
+# which is also what the app's updater reads (ezflash2/updater.py). Only three-component tags are ours.
+# The channel depends on whether main can reach the tagged commit:
+#   tag on an unmerged release/* branch  -> Beta (pre-release)
+#   tag on main, or merged into main     -> Release
+#   manual run on a branch               -> build only, nothing is published
+# The version and the channel are baked into the build (ezflash2/_build.py).
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON: '3.12'
+  ZADIG_URL: https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
+  ZADIG_SIZE: '5334088'
+
+jobs:
+  vars:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      channel: ${{ steps.v.outputs.channel }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*)
+              TAG="${GITHUB_REF#refs/tags/}"
+              VERSION="${TAG#v}"
+              PUBLISH=true
+              ;;
+            *)
+              # Manual run on a branch: a dev build, kept as a workflow artifact only.
+              TAG=
+              VERSION="$(python3 -c "import re; print(re.search(r\"__version__ = '([^']+)'\", open('ezflash2/__init__.py').read()).group(1))")-dev.${GITHUB_RUN_NUMBER}"
+              PUBLISH=false
+              ;;
+          esac
+          git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main || true
+          if [ "$PUBLISH" = true ] && git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null; then
+            CHANNEL=release; PRERELEASE=false
+          elif [ "$PUBLISH" = true ]; then
+            CHANNEL=beta; PRERELEASE=true
+          else
+            CHANNEL=dev; PRERELEASE=true
+          fi
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "channel=$CHANNEL"
+            echo "prerelease=$PRERELEASE"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG version=$VERSION channel=$CHANNEL publish=$PUBLISH"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+      - run: pip install -r requirements.txt
+      - name: Offline tests (the ones that need no cart image)
+        run: |
+          python tests/test_saves.py
+          python tests/test_updater.py
+          python tools/i18n_keys.py ezflash2/locale/en.json
+
+  build:
+    needs: [vars, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04           # older glibc: the AppImage runs on more distributions
+            name: linux
+          - os: macos-14               # Apple Silicon
+            name: mac-arm64
+          - os: macos-13               # Intel
+            name: mac-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.vars.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+      - name: Python packages
+        run: pip install -r requirements.txt pyinstaller certifi
+      - name: Bake version and channel
+        shell: bash
+        run: |
+          printf "VERSION = '%s'\nCHANNEL = '%s'\n" "$VERSION" "${{ needs.vars.outputs.channel }}" > ezflash2/_build.py
+          cat ezflash2/_build.py
+      - name: Linux libraries for Qt
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libegl1 libfuse2
+      - name: PyInstaller
+        shell: bash
+        run: python -m PyInstaller --noconfirm --distpath dist --workpath build/pyinstaller packaging/ezflash2.spec
+
+      # --- Windows: Inno Setup installer with Zadig for the USB driver ---
+      - name: Zadig (libwdi release, size checked)
+        if: matrix.name == 'windows'
+        shell: bash
+        run: |
+          curl -fsSL -o packaging/zadig.exe "$ZADIG_URL"
+          test "$(stat -c %s packaging/zadig.exe)" = "$ZADIG_SIZE" || { echo "::error::zadig.exe size differs"; exit 1; }
+      - name: Installer
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y | Out-Null
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          iscc /DVersion=$env:VERSION packaging\installer.iss
+
+      # --- Linux: AppImage ---
+      - name: AppImage
+        if: matrix.name == 'linux'
+        run: |
+          APPDIR=build/AppDir
+          mkdir -p $APPDIR/usr/bin
+          cp -a dist/EZFlash2Writer/. $APPDIR/usr/bin/
+          cp packaging/icon.png $APPDIR/ezflash2-writer.png
+          cp packaging/linux/ezflash2-writer.desktop $APPDIR/
+          cp packaging/linux/60-ezflash2-writer.rules $APPDIR/usr/bin/
+          cat > $APPDIR/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/EZFlash2Writer" "$@"
+          EOF
+          chmod +x $APPDIR/AppRun
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --no-appstream $APPDIR "dist/EZFlash2Writer-${VERSION}-linux-x86_64.AppImage"
+
+      # --- macOS: .dmg (unsigned) ---
+      - name: DMG
+        if: startsWith(matrix.name, 'mac')
+        run: |
+          ARCH=${{ matrix.name == 'mac-arm64' && 'arm64' || 'x64' }}
+          hdiutil create -volname "EZ-Flash II Writer" -srcfolder "dist/EZ-Flash II Writer.app" -ov -format UDZO \
+            "dist/EZFlash2Writer-${VERSION}-mac-${ARCH}.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.dmg
+
+  release:
+    needs: [vars, build]
+    if: needs.vars.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - name: Release notes
+        run: |
+          TAG="${{ needs.vars.outputs.tag }}"
+          V="${{ needs.vars.outputs.version }}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "HEAD^" 2>/dev/null || true)
+          RANGE="${PREV:+${PREV}..}HEAD"
+          [ -f "docs/release-notes/${TAG}.md" ] || echo "::warning::docs/release-notes/${TAG}.md is missing"
+          # The updater shows the notes in the app's language, English where a file is missing.
+          [ -f "docs/release-notes/${TAG}.es.md" ] || echo "::warning::docs/release-notes/${TAG}.es.md is missing"
+          {
+            if [ "${{ needs.vars.outputs.prerelease }}" = true ]; then
+              echo "> **Beta build.** It comes off a \`release/*\` branch that has not been"
+              echo "> merged into \`main\` yet, so it is not a stable version."
+              echo
+            fi
+            if [ -f "docs/release-notes/${TAG}.md" ]; then
+              echo "<!-- ezf2-notes -->"
+              echo "## What's new"
+              echo
+              cat "docs/release-notes/${TAG}.md"
+              echo
+              echo "<!-- /ezf2-notes -->"
+              echo
+            fi
+            echo "## Downloads"
+            echo
+            echo "- Windows: [EZFlash2Writer-${V}-win-x64-setup.exe](${BASE}/EZFlash2Writer-${V}-win-x64-setup.exe) (includes Zadig for the USB driver)"
+            echo "- Linux: [EZFlash2Writer-${V}-linux-x86_64.AppImage](${BASE}/EZFlash2Writer-${V}-linux-x86_64.AppImage) (USB access: see the README for the udev rule)"
+            echo "- macOS (unsigned, untested): [Apple Silicon](${BASE}/EZFlash2Writer-${V}-mac-arm64.dmg), [Intel](${BASE}/EZFlash2Writer-${V}-mac-x64.dmg)"
+            echo
+            echo "Windows and the Linux AppImage update themselves from these releases. macOS only tells you a new version exists."
+            echo
+            echo "## Changelog"
+            echo
+            git log ${RANGE} --no-merges --pretty='- %s (%h)'
+          } > release_notes.md
+          ls -R dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.vars.outputs.tag }}
+          name: ${{ needs.vars.outputs.prerelease == 'true' && 'Beta' || 'Release' }} ${{ needs.vars.outputs.tag }}
+          prerelease: ${{ needs.vars.outputs.prerelease == 'true' }}
+          # /releases/latest must be the stable one
+          make_latest: ${{ needs.vars.outputs.prerelease == 'true' && 'false' || 'true' }}
+          body_path: release_notes.md
+          files: dist/*

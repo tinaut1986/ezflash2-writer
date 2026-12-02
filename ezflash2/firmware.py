@@ -4,7 +4,6 @@ The open firmware ships with the app (ezwriter_open.hex, built from firmware/). 
 shipped: it is pulled out of the user's own copy of the EZClient package (the .zip, the USB_Drivers
 folder, or ezwinit.sys itself).
 """
-import os
 import pathlib
 import struct
 import time
@@ -101,8 +100,8 @@ def from_ihex(text):
 # --- where the extracted firmware is kept ----------------------------------------------------
 
 def store_dir():
-    base = os.environ.get('LOCALAPPDATA') or str(pathlib.Path.home())
-    return pathlib.Path(base) / 'EZFlash2Writer'
+    from .paths import data_dir
+    return data_dir()
 
 
 def stored_path():

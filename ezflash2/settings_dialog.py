@@ -3,17 +3,21 @@ import pathlib
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from . import __version__, firmware
+from . import __version__, CHANNEL, firmware, theme
+from .paths import documents_dir, downloads_dir
 from .i18n import LANGUAGES, tr
 DEFAULTS = {
     'language': 'es',
+    'theme': 'system',          # system | dark | light (theme.py)
+    'accent': 'blue',
     'snap_keep': 10,
     'full_backup_before_edit': False,
-    'check_updates': False,
+    'check_updates': True,
+    'betas': False,
     # the open firmware (issue #1, checked on hardware with tools/fw_check.py and tools/fw_write_test.py)
     'firmware': 'open',
     # replace the EZLoader with the project's own loader (loader/) the next time the cart is written
@@ -22,7 +26,7 @@ DEFAULTS = {
 
 
 def default_snap_dir():
-    return str(pathlib.Path.home() / 'Documents' / 'EZFlash2Writer')
+    return str(documents_dir() / 'EZFlash2Writer')
 
 
 def get(settings, key):
@@ -85,6 +89,20 @@ class SettingsDialog(QDialog):
             self.lang.addItem(name, code)
         self.lang.setCurrentIndex(max(0, self.lang.findData(get(self.settings, 'language'))))
         f.addRow(tr('Idioma'), self.lang)
+        self.theme = QComboBox()
+        for code, name in (('system', tr('Automático (como el sistema)')), ('dark', tr('Oscuro')), ('light', tr('Claro'))):
+            self.theme.addItem(name, code)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(get(self.settings, 'theme'))))
+        f.addRow(tr('Tema'), _left(self.theme))
+        self.accent = QComboBox()
+        for code, name in (('blue', tr('Azul')), ('green', tr('Verde')), ('violet', tr('Violeta')),
+                           ('orange', tr('Naranja'))):
+            self.accent.addItem(name, code)
+        self.accent.setCurrentIndex(max(0, self.accent.findData(get(self.settings, 'accent'))))
+        f.addRow(tr('Color de acento'), _left(self.accent))
+        # preview while choosing; Cancelar puts the saved theme back
+        self.theme.currentIndexChanged.connect(self._preview_theme)
+        self.accent.currentIndexChanged.connect(self._preview_theme)
 
         row = QHBoxLayout()
         self.snap_dir = QLineEdit(get(self.settings, 'snap_dir'))
@@ -119,16 +137,25 @@ class SettingsDialog(QDialog):
     def _updates(self):
         w = QWidget()
         f = QFormLayout(w)
-        f.addRow(tr('Versión instalada'), QLabel(__version__))
-        self.check_updates = QCheckBox(tr('Buscar actualizaciones al iniciar'))
+        channel = {'release': tr('estable'), 'beta': tr('beta'), 'dev': tr('desde el código fuente')}.get(CHANNEL, CHANNEL)
+        f.addRow(tr('Versión instalada'), QLabel(f'{__version__} ({channel})'))
+        self.check_updates = QCheckBox(tr('Buscar actualizaciones al iniciar (y cada 6 horas)'))
         self.check_updates.setChecked(get(self.settings, 'check_updates'))
-        self.check_updates.setEnabled(False)
         f.addRow('', self.check_updates)
-        now = QPushButton(tr('Buscar ahora'))
-        now.setEnabled(False)
+        self.betas = QCheckBox(tr('Recibir también las versiones beta'))
+        self.betas.setChecked(get(self.settings, 'betas'))
+        f.addRow('', self.betas)
+        now = QPushButton(tr('Buscar ahora'), clicked=self._check_now)
         f.addRow('', _left(now))
-        f.addRow('', _hint(tr('El actualizador llegará en una versión futura.')))
+        f.addRow('', _hint(tr('En Windows (instalador) y Linux (AppImage) la versión nueva se descarga sola y se '
+                              'instala al pulsar «Reiniciar e instalar». En macOS solo se avisa y se abre su página.')))
         return w
+
+    def _check_now(self):
+        upd = getattr(self.parent(), 'updater', None)
+        if upd:
+            upd.set_betas(self.betas.isChecked())
+            upd.check(True)
 
     def _advanced(self):
         w = QWidget()
@@ -158,6 +185,21 @@ class SettingsDialog(QDialog):
         return w
 
     # --- actions ---------------------------------------------------------------------------------
+    def _preview_theme(self, *_):
+        theme.apply(QApplication.instance(), self.theme.currentData(), self.accent.currentData())
+        self._repaint_parent()
+
+    def _repaint_parent(self):
+        parent = self.parent()
+        if parent is not None and hasattr(parent, 'fill_table'):
+            parent.fill_table()
+            parent.usage.update()
+
+    def reject(self):
+        theme.apply(QApplication.instance(), get(self.settings, 'theme'), get(self.settings, 'accent'))
+        self._repaint_parent()
+        super().reject()
+
     def _pick_snap_dir(self):
         d = QFileDialog.getExistingDirectory(self, tr('Carpeta de instantáneas'), self.snap_dir.text())
         if d:
@@ -165,7 +207,7 @@ class SettingsDialog(QDialog):
 
     def _reload_firmware(self):
         path, _ = QFileDialog.getOpenFileName(self, tr('ZIP de EZClient o ezwinit.sys'),
-                                              str(pathlib.Path.home() / 'Downloads'),
+                                              str(downloads_dir()),
                                               'EZClient (*.zip ezwinit.sys);;' + tr('Todos los archivos') + ' (*)')
         if not path:
             return
@@ -180,9 +222,13 @@ class SettingsDialog(QDialog):
     def save(self):
         self.language_changed = self.lang.currentData() != get(self.settings, 'language')
         self.settings.setValue('language', self.lang.currentData())
+        self.settings.setValue('theme', self.theme.currentData())
+        self.settings.setValue('accent', self.accent.currentData())
         self.settings.setValue('snap_dir', self.snap_dir.text().strip() or default_snap_dir())
         self.settings.setValue('snap_keep', self.snap_keep.value())
         self.settings.setValue('full_backup_before_edit', self.full_backup.isChecked())
         self.settings.setValue('firmware', self.fw_kind.currentData())
         self.settings.setValue('own_loader', self.own_loader.isChecked())
+        self.settings.setValue('check_updates', self.check_updates.isChecked())
+        self.settings.setValue('betas', self.betas.isChecked())
         self.accept()

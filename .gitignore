@@ -4,3 +4,9 @@ vendor/
 __pycache__/
 dumps/
 firmware/build/
+# release builds
+ezflash2/_build.py
+build/
+dist/
+packaging/zadig*.exe
+build_log.txt

@@ -3,6 +3,7 @@
 All USB work runs in one worker thread; the UI polls the writer state while idle.
 """
 import html
+import os
 import pathlib
 import sys
 import time
@@ -31,8 +32,9 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gaps, original, own_loader, saves
+from . import gaps, original, own_loader, saves, theme
 from .flash import ERASE
+from .paths import documents_dir, downloads_dir
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
 
@@ -47,48 +49,19 @@ STATE_TEXT = {
     'warm': ('Grabador listo', '', '#3fb950'),
 }
 
-QSS = """
-QWidget { font-size: 10pt; }
-QFrame#card { background: palette(base); border: 1px solid palette(mid); border-radius: 10px; }
-QLabel#title { font-size: 13pt; font-weight: 600; }
-QLabel#muted { color: palette(placeholder-text); }
-QPushButton { padding: 6px 14px; border-radius: 6px; background: #30343b; border: 1px solid #454a53;
-              color: #e6e8eb; }
-QPushButton:hover { background: #3a3f47; border-color: #5a606a; }
-QPushButton:pressed { background: #262a30; }
-QPushButton:disabled { background: #25282d; border-color: #33373d; color: #6b7078; }
-QPushButton#primary { background: #2f81f7; color: white; border: 1px solid #2f81f7; font-weight: 600; }
-QPushButton#primary:hover { background: #4a93f8; border-color: #4a93f8; }
-QPushButton#primary:pressed { background: #2569cc; }
-QPushButton#primary:disabled { background: #25282d; border-color: #33373d; color: #6b7078; }
-QPushButton#danger { color: #ff8a80; border-color: #6b3434; }
-QPushButton#danger:hover { background: #3d2a2a; border-color: #8a4343; }
-QPushButton#danger:disabled { color: #6b7078; border-color: #33373d; }
-QProgressBar { border: none; border-radius: 4px; background: palette(mid); min-height: 22px; text-align: center;
-               color: white; font-weight: 600; }
-QProgressBar::chunk { background: #2f81f7; border-radius: 4px; }
-QTableWidget { border: none; gridline-color: transparent; }
-QHeaderView::section { border: none; padding: 6px; font-weight: 600; background: palette(base); }
-"""
 
 
 def human(n):
     return f'{n / MIB:.2f} MB' if n >= MIB else f'{n / 1024:.0f} KB'
 
 
-# Categorical slots (dark mode), validated on the app surface #1e2024 with the dataviz validator:
-# lightness band, chroma, adjacent CVD (worst 8.4) and normal-vision (19.3) separation, >= 3:1 contrast.
-SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
-LOADER_COLOR = '#6b7078'    # the EZLoader: neutral, it is not a game
-OTHER_COLOR = '#8b9099'     # games past the 8th slot fold into one neutral (never a cycled hue)
-TRACK_COLOR = '#30343b'     # free space
-TRACK_TEXT = '#8b919a'      # text of free gap rows in the table
-
-
 def item_color(index):
+    """Colour of list item `index` in the current theme (theme.py): the loader is neutral, games take the
+    categorical slots in order, and games past the 8th fold into one neutral (never a cycled hue)."""
     if index == 0:
-        return LOADER_COLOR
-    return SERIES[index - 1] if index - 1 < len(SERIES) else OTHER_COLOR
+        return theme.c('loader')
+    series = theme.series()
+    return series[index - 1] if index - 1 < len(series) else theme.c('other')
 
 
 def human_amount(done, total):
@@ -156,8 +129,8 @@ class UsageBar(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(0, y, self.width(), self.HEIGHT), self.HEIGHT / 2, self.HEIGHT / 2)
         p.setClipPath(clip)
-        p.fillRect(QRectF(0, y, self.width(), self.HEIGHT), QColor(TRACK_COLOR))
-        surface = self.palette().color(QPalette.Base)
+        p.fillRect(QRectF(0, y, self.width(), self.HEIGHT), QColor(theme.c('track')))
+        surface = QColor(theme.c('card'))
         dim = bool(self.selected & set(range(len(rects))))
         for k, (x, pw, _, _, color) in enumerate(rects):
             if color is None:
@@ -169,7 +142,7 @@ class UsageBar(QWidget):
             p.fillRect(QRectF(x + pw - self.GAP / 2, y, self.GAP, self.HEIGHT), surface)   # 2px surface gap
         p.restore()
         # outline of each selected part (gaps too), drawn outside the clip so it reaches past the bar
-        pen = QColor(self.palette().color(QPalette.Text))
+        pen = QColor(theme.c('text'))
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         for k, (x, pw, _, _, _) in enumerate(rects):
@@ -201,6 +174,25 @@ class UsageBar(QWidget):
         QToolTip.showText(e.globalPosition().toPoint(),
                           tr('Libre') + f'\n{human(self.total - used)} · {(self.total - used) * 100 / self.total:.1f} %',
                           self)
+
+
+class ListTable(QTableWidget):
+    """The cart's list. Its own surface and border (theme.py) set it apart from the card, and when it is empty
+    it says why, instead of being a blank area under its header."""
+    placeholder = ''
+
+    def set_placeholder(self, text):
+        self.placeholder = text
+        self.viewport().update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.rowCount() == 0 and self.placeholder:
+            p = QPainter(self.viewport())
+            p.setPen(QColor(theme.c('placeholder')))
+            r = self.viewport().rect().adjusted(24, 12, -24, -12)
+            p.drawText(r, Qt.AlignCenter | Qt.TextWordWrap, self.placeholder)
+            p.end()
 
 
 class Worker(QObject):
@@ -599,6 +591,10 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
         self._build()
+        from .update_dialog import Updater
+        self.updater = Updater(self, settings_dialog.get(self.settings, 'language'),
+                               settings_dialog.get(self.settings, 'betas'), self.idle)
+        self.updater.start_background(settings_dialog.get(self.settings, 'check_updates'))
         self.poll = QTimer(self, interval=1500, timeout=self.poll_state)
         self.poll.start()
         self.poll_state()
@@ -618,18 +614,22 @@ class MainWindow(QMainWindow):
 
         # device card
         dev, dl = self._card()
+        dl.setContentsMargins(16, 8, 16, 8)
         row = QHBoxLayout()
+        row.setSpacing(10)
         self.dot = QLabel('●')
-        self.dot.setFont(QFont(self.font().family(), 16))
-        txt = QVBoxLayout()
+        self.dot.setFont(QFont(self.font().family(), 13))
+        # one line: state, then its detail (cut to the width; the whole text is in its tooltip)
+        txt = QHBoxLayout()
+        txt.setSpacing(12)
         self.dev_title = QLabel('…', objectName='title')
         self.dev_detail = QLabel('', objectName='muted')
-        self.dev_detail.setWordWrap(True)
+        self.dev_detail.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         txt.addWidget(self.dev_title)
-        txt.addWidget(self.dev_detail)
+        txt.addWidget(self.dev_detail, 1)
         self.fw_btn = QPushButton(tr('Elegir firmware…'), clicked=self.choose_firmware)
-        self.zadig_btn = QPushButton(tr('Abrir web de Zadig'), clicked=lambda: QDesktopServices.openUrl(
-            QUrl('https://zadig.akeo.ie/')))
+        self.zadig_btn = QPushButton(tr('Instalar driver USB…') if bundled_zadig() else tr('Abrir web de Zadig'),
+                                     clicked=self.install_driver)
         row.addWidget(self.dot)
         row.addLayout(txt, 1)
         row.addWidget(self.fw_btn)
@@ -684,7 +684,7 @@ class MainWindow(QMainWindow):
             sel.addWidget(b)
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
         cl.addWidget(sel_row)
-        self.table = QTableWidget(0, 6)
+        self.table = ListTable(0, 6)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
                                               tr('Posición'), tr('Cabecera')])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -731,6 +731,14 @@ class MainWindow(QMainWindow):
         self.menuBar().addAction(about)
         self.update_buttons()
 
+    def apply_theme(self):
+        """Apply the theme from the settings now (after Ajustes, or when the system changes mode)."""
+        theme.apply(QApplication.instance(), settings_dialog.get(self.settings, 'theme'),
+                    settings_dialog.get(self.settings, 'accent'))
+        self.fill_table()               # the colour dots are drawn per theme
+        self.usage.update()
+        self.show_state(self.state) if self.state else None
+
     def set_progress_visible(self, on):
         for w in (self.bar, self.cancel_btn):
             w.setVisible(on)
@@ -756,6 +764,7 @@ class MainWindow(QMainWindow):
         n = len(edit.list_snapshots(self.snap_dir()))
         self.snap_label.setText(tr('Instantáneas: {n} de {keep} como máximo · {path}', n=n, keep=self.snap_keep(),
                                    path=self.snap_dir()))
+        self.update_placeholder()
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
         self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
 
@@ -814,6 +823,7 @@ class MainWindow(QMainWindow):
         title, detail = tr(title), (tr(detail) if detail else '')
         self.dev_title.setText(title)
         self.dev_detail.setText(detail or tr('EZ-Writer (USTC / «EZ-Writer fujitsu») conectado.'))
+        self.dev_detail.setToolTip(self.dev_detail.text())
         self.dot.setStyleSheet(f'color: {color};')
         if changed:
             self.append_log(tr('Estado del grabador: {state}.', state=title))
@@ -823,6 +833,7 @@ class MainWindow(QMainWindow):
                 self.fill_table()
                 self.cart_detail.setText(tr('Sin leer'))
         self.update_buttons()
+        self.update_placeholder()
         if changed and st == 'warm':
             self.scan()
 
@@ -1018,6 +1029,7 @@ class MainWindow(QMainWindow):
             self.table.item(0, 0).setIcon(self.swatch(item_color(1)))
             self.usage.set_parts([(o['title'], o['size'], item_color(1))])
             self.show_selection_in_bar()
+            self.update_placeholder()
             return
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
@@ -1033,9 +1045,9 @@ class MainWindow(QMainWindow):
                 if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
                 if c == 5 and not it.header_ok and not gap:
-                    cell.setForeground(QColor('#d9534f'))
+                    cell.setForeground(QColor(theme.c('error')))
                 if gap:
-                    cell.setForeground(QColor(TRACK_TEXT))
+                    cell.setForeground(QColor(theme.c('track_text')))
                 self.table.setItem(r, c, cell)
             if not gap:
                 self.table.item(r, 0).setIcon(self.swatch(item_color(r)))
@@ -1045,6 +1057,16 @@ class MainWindow(QMainWindow):
             parts.append((name, it.size, None if r > 0 and it.is_gap else item_color(r)))
         self.usage.set_parts(parts)
         self.show_selection_in_bar()
+        self.update_placeholder()
+
+    def update_placeholder(self):
+        if self.state != 'warm':
+            text = tr('Conecta el grabador para ver la tarjeta.')
+        elif self.busy and self.job == 'scan':
+            text = tr('Leyendo la tarjeta…')
+        else:
+            text = tr('Inserta una tarjeta EZ-Flash II o un cartucho original y pulsa «Leer tarjeta».')
+        self.table.set_placeholder(text)
 
     @staticmethod
     def swatch(color):
@@ -1060,7 +1082,7 @@ class MainWindow(QMainWindow):
 
     # --- actions -------------------------------------------------------------------------------
     def last_dir(self):
-        return self.settings.value('last_dir', str(pathlib.Path.home() / 'Documents'))
+        return self.settings.value('last_dir', str(documents_dir()))
 
     def check_contacts(self):
         if self.state == 'warm' and self.idle():
@@ -1104,6 +1126,9 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self, self.settings)
         if dlg.exec():
             self.append_log(tr('Ajustes guardados.'))
+            self.apply_theme()
+            self.updater.set_betas(settings_dialog.get(self.settings, 'betas'))
+            self.updater.start_background(settings_dialog.get(self.settings, 'check_updates'))
             if dlg.language_changed:
                 QMessageBox.information(self, tr('Idioma'), tr('El idioma cambiará la próxima vez que abras la app.'))
             self.update_buttons()
@@ -1344,7 +1369,7 @@ class MainWindow(QMainWindow):
 
     def choose_firmware(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, tr('ZIP de EZClient o ezwinit.sys'), str(pathlib.Path.home() / 'Downloads'),
+            self, tr('ZIP de EZClient o ezwinit.sys'), str(downloads_dir()),
             'EZClient (*.zip ezwinit.sys);;' + tr('Todos los archivos') + ' (*)')
         if not path:
             return
@@ -1358,6 +1383,20 @@ class MainWindow(QMainWindow):
                            path=firmware.stored_path()))
         self.state = None
         self.poll_state()
+
+    def install_driver(self):
+        zadig = bundled_zadig()
+        if not zadig:
+            QDesktopServices.openUrl(QUrl('https://zadig.akeo.ie/'))
+            return
+        QMessageBox.information(self, tr('Instalar driver USB'), tr(
+            'Se abre Zadig (pedirá permiso de administrador). Elige en la lista «EZ-Writer» (o el dispositivo '
+            '0547:2131 / 0548:1005), deja WinUSB y pulsa «Install Driver». Si el grabador aún no tiene firmware, '
+            'después habrá que hacerlo otra vez para el dispositivo que aparece al cargarlo.'))
+        try:
+            os.startfile(str(zadig), cwd=str(zadig.parent))  # cwd: Zadig reads zadig.ini from there
+        except OSError as e:
+            QMessageBox.warning(self, tr('Instalar driver USB'), str(e))
 
     def about(self):
         QMessageBox.about(self, tr('Acerca de'), (
@@ -1374,28 +1413,35 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
-def dark_palette(app):
-    app.setStyle('Fusion')
-    p = QPalette()
-    base, window, text = QColor(30, 32, 36), QColor(22, 24, 27), QColor(230, 232, 235)
-    for role, color in ((QPalette.Window, window), (QPalette.Base, base), (QPalette.AlternateBase, QColor(36, 38, 43)),
-                        (QPalette.Text, text), (QPalette.WindowText, text), (QPalette.Button, QColor(44, 47, 53)),
-                        (QPalette.ButtonText, text), (QPalette.Highlight, QColor(47, 129, 247)),
-                        (QPalette.HighlightedText, QColor(255, 255, 255)), (QPalette.Mid, QColor(55, 58, 64)),
-                        (QPalette.PlaceholderText, QColor(140, 145, 152)), (QPalette.ToolTipBase, base),
-                        (QPalette.ToolTipText, text)):
-        p.setColor(role, color)
-    app.setPalette(p)
+APP_ICON = pathlib.Path(__file__).resolve().parent / 'icon.png'
+
+
+def bundled_zadig():
+    """Zadig as the Windows installer puts it next to the app (driver/zadig.exe), or None."""
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return None
+    p = pathlib.Path(sys.executable).resolve().parent / 'driver' / 'zadig.exe'
+    return p if p.is_file() else None
 
 
 def main():
     from .i18n import set_language
     set_language(settings_dialog.get(QSettings('EZFlash2Writer', 'app'), 'language'))
+    if sys.platform == 'win32':
+        # its own taskbar identity: otherwise Windows groups the window with python(w).exe and its icon
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('tinaut1986.EZFlash2Writer')
+        except (AttributeError, OSError):
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName('EZ-Flash II Writer')
-    dark_palette(app)
-    app.setStyleSheet(QSS)
+    app.setWindowIcon(QIcon(str(APP_ICON)))
+    s = QSettings('EZFlash2Writer', 'app')
+    theme.apply(app, settings_dialog.get(s, 'theme'), settings_dialog.get(s, 'accent'))
     w = MainWindow()
+    # "Automático" follows the system's light/dark mode while the app is open
+    app.styleHints().colorSchemeChanged.connect(lambda _: w.apply_theme())
     w.show()
     sys.exit(app.exec())
 

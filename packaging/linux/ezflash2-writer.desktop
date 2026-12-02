@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=EZ-Flash II Writer
+Comment=EZ-Flash II USB writer and original GBA cartridges
+Exec=EZFlash2Writer
+Icon=ezflash2-writer
+Categories=Utility;
+Terminal=false

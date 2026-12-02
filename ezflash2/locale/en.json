@@ -438,5 +438,16 @@
   "Lo está usando otro programa (¿otra ventana de esta app?).": "Another program is using it (another window of this app?).",
   "comprobación del grabador": "writer check",
   "Comprobando la tarjeta…": "Checking the cart…",
-  "Guardando una instantánea de lo que se va a tocar…": "Saving a snapshot of what will be touched…"
+  "Guardando una instantánea de lo que se va a tocar…": "Saving a snapshot of what will be touched…",
+  "Actualizar el cargador…": "Update the loader…",
+  "Graba en la tarjeta el menú de la GBA que trae esta versión de la app": "Writes this version's GBA menu to the cart",
+  "Si la tarjeta tiene el EZLoader original, se guarda además una copia de él. ¿Seguir?": "If the cart has the original EZLoader, a copy of it is kept too. Go on?",
+  "Actualizar el cargador": "Update the loader",
+  "Actualizando el cargador de la tarjeta…": "Updating the cart's loader…",
+  "Antes se guarda una instantánea de lo que cambia en": "First, a snapshot of what changes is saved in",
+  "Se grabará en la tarjeta el menú de la GBA que trae esta versión de la app, en el mismo sitio que el actual: ningún juego ni partida se mueve.": "This version's GBA menu will be written to the cart, in the same place as the current one: no game or save moves.",
+  "Cargador actualizado": "Loader updated",
+  "El cargador de la tarjeta ya es el de esta versión: no hay nada que grabar.": "The cart's loader is already this version's: there is nothing to write.",
+  "Cargador al día": "Loader up to date",
+  "El menú de la GBA de esta versión está grabado y verificado. Ningún juego se ha movido.": "This version's GBA menu is written and verified. No game has moved."
 }

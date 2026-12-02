@@ -45,6 +45,8 @@ TEXTS = {
     'THEME': ['Tema', 'Theme', 'Thème', 'Design', 'Tema', 'Tema'],
     'LIGHT': ['Claro', 'Light', 'Clair', 'Hell', 'Chiaro', 'Claro'],
     'DARK': ['Oscuro', 'Dark', 'Sombre', 'Dunkel', 'Scuro', 'Escuro'],
+    'NOT_OPENED': ['No se abre: ', 'Did not open: ', "Ne s'ouvre pas : ", 'Startet nicht: ', 'Non si apre: ',
+                   'Não abre: '],
     'NO_CLOCK': ['Sin reloj', 'No clock', "Pas d'horloge", 'Keine Uhr', 'Nessun orologio', 'Sem relógio'],
 }
 

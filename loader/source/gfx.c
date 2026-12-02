@@ -1,6 +1,11 @@
 #include <gba.h>
 #include "gfx.h"
 
+// The loader runs from EWRAM, a 16-bit bus with wait states, as Thumb code. The drawing routines below (every
+// pixel of the anti-aliased text and the rounded boxes goes through them) run from IWRAM as ARM code instead,
+// several times faster: a full redraw (theme, language) then fits in a frame or two.
+#define FAST __attribute__((section(".iwram"), target("arm"), noinline))
+
 #define VRAM_FB ((u16 *)0x06000000)
 // Everything is drawn into this hidden copy of the screen (EWRAM: the loader runs from there anyway) and
 // gfx_present() copies the rows that changed to the screen, so a redraw is never seen half done.
@@ -37,7 +42,7 @@ static inline void plot(int x, int y, u16 c, int a) {
 }
 
 // coverage 0-16 of pixel (px, py) by a circle of radius r centred at (cx, cy), all in 1/8 pixel units
-static int coverage(int px, int py, int cx, int cy, int r) {
+FAST static int coverage(int px, int py, int cx, int cy, int r) {
     int n = 0;
     for (int sy = 0; sy < 4; sy++)
         for (int sx = 0; sx < 4; sx++) {
@@ -75,7 +80,7 @@ void gfx_theme(int dark) {
     REG_BLD_CNT = 0x04 | 0x20 | (dark ? 0xC0 : 0x80);  // BG2 and the backdrop: darken or lighten
 }
 
-void gfx_bg(int x, int y, int w, int h) {
+FAST void gfx_bg(int x, int y, int w, int h) {
     if (y < clip_y0) { h -= clip_y0 - y; y = clip_y0; }
     if (y + h > clip_y1) h = clip_y1 - y;
     if (h <= 0) return;
@@ -87,7 +92,7 @@ void gfx_bg(int x, int y, int w, int h) {
     }
 }
 
-void gfx_rect(int x, int y, int w, int h, u16 c) {
+FAST void gfx_rect(int x, int y, int w, int h, u16 c) {
     if (y < clip_y0) { h -= clip_y0 - y; y = clip_y0; }
     if (y + h > clip_y1) h = clip_y1 - y;
     if (h <= 0) return;
@@ -98,12 +103,12 @@ void gfx_rect(int x, int y, int w, int h, u16 c) {
     }
 }
 
-void gfx_tint(int x, int y, int w, int h, u16 c, int a) {
+FAST void gfx_tint(int x, int y, int w, int h, u16 c, int a) {
     for (int yy = y; yy < y + h; yy++)
         for (int xx = x; xx < x + w; xx++) plot(xx, yy, c, a);
 }
 
-void gfx_round(int x, int y, int w, int h, u16 c) {
+FAST void gfx_round(int x, int y, int w, int h, u16 c) {
     gfx_rect(x + RADIUS, y, w - 2 * RADIUS, h, c);
     gfx_rect(x, y + RADIUS, RADIUS, h - 2 * RADIUS, c);
     gfx_rect(x + w - RADIUS, y + RADIUS, RADIUS, h - 2 * RADIUS, c);
@@ -117,28 +122,28 @@ void gfx_round(int x, int y, int w, int h, u16 c) {
         }
 }
 
-void gfx_circle(int cx, int cy, int r, u16 c) {
+FAST void gfx_circle(int cx, int cy, int r, u16 c) {
     for (int y = cy - r; y <= cy + r; y++)
         for (int x = cx - r; x <= cx + r; x++)
             plot(x, y, c, coverage(8 * x, 8 * y, 8 * cx + 4, 8 * cy + 4, 8 * r + 4));
 }
 
-void gfx_hfade(int x, int y, int w, u16 c) {
+FAST void gfx_hfade(int x, int y, int w, u16 c) {
     for (int i = 0; i < w; i++) plot(x + i, y, c, 16 - i * 16 / w);
 }
 
-static const Glyph *glyph(const Font *f, char ch) {
+FAST static const Glyph *glyph(const Font *f, char ch) {
     u8 k = font_map[(u8)ch];
     return k == 0xFF ? &f->g[font_map['?']] : &f->g[k];
 }
 
-int gfx_text_w(const Font *f, const char *s) {
+FAST int gfx_text_w(const Font *f, const char *s) {
     int w = 0;
     while (*s) w += glyph(f, *s++)->adv;
     return w;
 }
 
-static int draw_char(const Font *f, int x, int y, char ch, u16 c) {
+FAST static int draw_char(const Font *f, int x, int y, char ch, u16 c) {
     const Glyph *g = glyph(f, ch);
     const u8 *b = f->bits + g->off;
     int n = 0;
@@ -150,7 +155,7 @@ static int draw_char(const Font *f, int x, int y, char ch, u16 c) {
     return x + g->adv;
 }
 
-int gfx_text(const Font *f, int x, int y, const char *s, u16 c, int max_x) {
+FAST int gfx_text(const Font *f, int x, int y, const char *s, u16 c, int max_x) {
     if (x + gfx_text_w(f, s) <= max_x) {
         while (*s) x = draw_char(f, x, y, *s++, c);
         return x;

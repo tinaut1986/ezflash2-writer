@@ -371,14 +371,15 @@ class Worker(QObject):
             raise
         return c
 
-    def _install_own_loader(self, c, snap_dir):
+    def _install_own_loader(self, c, snap_dir, force=False):
         """Put the project's loader in place of the EZLoader (item 0) before an edit, if the setting asks for
-        it. No game moves. Called after the optional full backup; never by a restore."""
-        if not self.install_own_loader:
-            return
+        it (force: asked for by hand, whatever the setting). No game moves. Called after the optional full
+        backup; never by a restore. Returns the snapshot's path, or None when there was nothing to do."""
+        if not self.install_own_loader and not force:
+            return None
         items = c.items()
         if not items or own_loader.is_current(c.read, items[0]):
-            return
+            return None
         p = own_loader.plan_install(c.read, items)
         if own_loader.is_own(items[0]):         # an older version of the own loader: just replace it
             snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de actualizar el cargador propio'))
@@ -399,6 +400,16 @@ class Worker(QObject):
         done = own_loader.write_settings(c, c.items(), current_language())
         if done == 'written':
             self.log.emit(tr('Idioma del menú de la GBA: el de la app (se cambia en la GBA con SELECT).'))
+        return snap
+
+    def job_loader(self, snap_dir):
+        """Install the loader that comes with the app now, by hand (the edits do it on their own)."""
+        self._prog(0, 1, tr('Comprobando la tarjeta…'))
+        c = self._open_for_write()
+        try:
+            return {'snapshot': self._install_own_loader(c, snap_dir, force=True)}
+        finally:
+            c.close()
 
     def _full_backup(self, c, snap_dir):
         self.log.emit(tr('Copia completa antes del cambio (ajuste activado)…'))
@@ -810,6 +821,8 @@ class MainWindow(QMainWindow):
         tools.addSeparator()
         self.compact_act = tools.addAction(tr('Compactar…'), self.compact)
         self.compact_act.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
+        self.loader_act = tools.addAction(tr('Actualizar el cargador…'), self.update_loader)
+        self.loader_act.setToolTip(tr('Graba en la tarjeta el menú de la GBA que trae esta versión de la app'))
         self.saves_all_act = tools.addAction(tr('Exportar todas las partidas…'), self.export_all_saves)
         self.clock_act = tools.addAction(tr('Reloj de la tarjeta…'), self.cart_clock)
         self.contacts_act = tools.addAction(tr('Comprobar contactos'), self.check_contacts)
@@ -930,6 +943,7 @@ class MainWindow(QMainWindow):
                                       and any(not it.is_gap and it.save_units for it in self.items[1:]))
         self.restore_act.setEnabled(ready and not self.original)
         self.compact_act.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
+        self.loader_act.setEnabled(ready and bool(self.items) and not self.original)
         self.add_btn.setEnabled(ready and len(self.items) >= 1)
         self.update_selection_bar(ready)
         n = len(edit.list_snapshots(self.snap_dir()))
@@ -1150,7 +1164,7 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Exportado {path}', path=p))
             if result:
                 self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
-        if job in ('add', 'remove', 'compact', 'save_import'):   # only after a successful edit; failures keep everything
+        if job in ('add', 'remove', 'compact', 'save_import', 'loader'):   # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
@@ -1176,6 +1190,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, tr('Juego quitado'),
                                     tr('«{name}» ya no está en la lista. Todo verificado.', name=result['title'])
                                     + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
+            self.scan()
+            return
+        elif job == 'loader':
+            if result['snapshot']:
+                QMessageBox.information(self, tr('Cargador actualizado'),
+                                        tr('El menú de la GBA de esta versión está grabado y verificado. Ningún juego '
+                                           'se ha movido.') + '\n\n' + tr('Instantánea previa: {path}',
+                                                                           path=result['snapshot']))
+            else:
+                self.append_log(tr('El cargador de la tarjeta ya es el de esta versión: no hay nada que grabar.'))
+                QMessageBox.information(self, tr('Cargador al día'),
+                                        tr('El cargador de la tarjeta ya es el de esta versión: no hay nada que grabar.'))
             self.scan()
             return
         elif job == 'compact':
@@ -1475,6 +1501,9 @@ class MainWindow(QMainWindow):
         ready = self.state == 'warm' and self.idle()
         game = self.save_row()
         menu = QMenu(self)
+        if row == 0 and self.items and not self.original:      # the loader's row
+            menu.addAction(self.loader_act.text(), self.update_loader).setEnabled(self.loader_act.isEnabled())
+            menu.addSeparator()
         a = menu.addAction(tr('Exportar partida…'), self.export_save)
         a.setEnabled(ready and game is not None)
         a = menu.addAction(tr('Importar partida…'), self.import_save)
@@ -1661,6 +1690,16 @@ class MainWindow(QMainWindow):
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(tr('Quitando «{name}»…', name=name))
             self.start('remove', (r, it.title, self.snap_dir(), self.full_backup()), progress=True)
+
+    def update_loader(self):
+        msg = (tr('Se grabará en la tarjeta el menú de la GBA que trae esta versión de la app, en el mismo sitio '
+                  'que el actual: ningún juego ni partida se mueve.') + '\n\n'
+               + tr('Antes se guarda una instantánea de lo que cambia en') + f'\n{self.snap_dir()}\n'
+               + tr('Si la tarjeta tiene el EZLoader original, se guarda además una copia de él. ¿Seguir?'))
+        if QMessageBox.question(self, tr('Actualizar el cargador'), msg) == QMessageBox.Yes:
+            pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+            self.append_log(tr('Actualizando el cargador de la tarjeta…'))
+            self.start('loader', self.snap_dir(), progress=True)
 
     def compact(self):
         holes = [it for it in self.items[1:] if it.is_gap]

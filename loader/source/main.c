@@ -399,10 +399,14 @@ static void clock_screen(void) {
 }
 
 // --- language -----------------------------------------------------------------------------------
+static void draw_lang_row(int i, int cur) {
+    draw_menu_row_at(LANG_Y + i * LANG_H, LANG_H, i == cur, lang_names[i], 0);
+}
+
 static void draw_lang_screen(int cur) {
     draw_title_bar(L(LANGUAGE), 0);
     gfx_bg(0, HEADER_H + 1, SCREEN_W, FOOT_Y - 3 - HEADER_H - 1);
-    for (int i = 0; i < LANG_COUNT; i++) draw_menu_row_at(LANG_Y + i * LANG_H, LANG_H, i == cur, lang_names[i], 0);
+    for (int i = 0; i < LANG_COUNT; i++) draw_lang_row(i, cur);
     footer_text(L(CHOOSE_BACK), C_TEXT);
 }
 
@@ -427,32 +431,45 @@ static void lang_screen(void) {
         }
         int n = (k & KEY_DOWN) ? 1 : (k & KEY_UP) ? -1 : 0;
         if (!n) continue;
+        int old = cur;
         cur = (cur + n + LANG_COUNT) % LANG_COUNT;
-        lang = cur;                         // shown in the new language straight away
-        draw_lang_screen(cur);
+        lang = cur;                         // shown in the new language straight away: the title and the footer
+        draw_title_bar(L(LANGUAGE), 0);     // change, and of the list only the two rows (the names never change)
+        draw_lang_row(old, cur);
+        draw_lang_row(cur, cur);
+        footer_text(L(CHOOSE_BACK), C_TEXT);
         gfx_present();
     }
 }
 
 // --- settings ------------------------------------------------------------------------------------
+// one row of the settings list (its value is worked out here)
+static void draw_settings_row(int i, int cur) {
+    if (i == 0) {
+        char when[24];
+        if (has_clock) {
+            char *p = put_2(when, now.day);
+            *p++ = '/';
+            p = put_2(p, now.month);
+            *p++ = '/';
+            p = put_u(p, now.year);
+            p = put_s(p, "  ");
+            time_text(p, &now);
+        } else {
+            put_s(when, L(NO_CLOCK));
+        }
+        draw_menu_row(0, cur == 0, L(DATETIME), when);
+    } else if (i == 1) {
+        draw_menu_row(1, cur == 1, L(LANGUAGE), lang_names[lang]);
+    } else {
+        draw_menu_row(2, cur == 2, L(THEME), dark ? L(DARK) : L(LIGHT));
+    }
+}
+
 static void draw_settings(int cur) {
     draw_title_bar(L(SETTINGS), 0);
     gfx_bg(0, HEADER_H + 1, SCREEN_W, FOOT_Y - 3 - HEADER_H - 1);
-    char when[24];
-    if (has_clock) {
-        char *p = put_2(when, now.day);
-        *p++ = '/';
-        p = put_2(p, now.month);
-        *p++ = '/';
-        p = put_u(p, now.year);
-        p = put_s(p, "  ");
-        time_text(p, &now);
-    } else {
-        put_s(when, L(NO_CLOCK));
-    }
-    draw_menu_row(0, cur == 0, L(DATETIME), when);
-    draw_menu_row(1, cur == 1, L(LANGUAGE), lang_names[lang]);
-    draw_menu_row(2, cur == 2, L(THEME), dark ? L(DARK) : L(LIGHT));
+    for (int i = 0; i < 3; i++) draw_settings_row(i, cur);
     footer_text(L(CHOOSE_BACK), C_TEXT);
 }
 
@@ -473,8 +490,8 @@ static void settings_screen(void) {
             } else {                            // the theme changes straight away and is kept
                 dark ^= 1;
                 apply_theme();
-                draw_settings(cur);
                 if (!settings_save(lang, dark, save_units_used)) {
+                    draw_settings(cur);
                     footer_text(L(NOT_KEPT), C_ACCENT);
                     gfx_present();
                     wait_frames(110);
@@ -487,10 +504,12 @@ static void settings_screen(void) {
         int n = (k & KEY_DOWN) ? 1 : (k & KEY_UP) ? -1 : 0;
         if (n) {
             int first = has_clock ? 0 : 1;      // no clock: the date row cannot be chosen
+            int old = cur;
             cur += n;
             if (cur > 2) cur = first;
             if (cur < first) cur = 2;
-            draw_settings(cur);
+            draw_settings_row(old, cur);        // like the game list: only the two rows that change
+            draw_settings_row(cur, cur);
             gfx_present();
         }
     }
@@ -526,12 +545,13 @@ int main(void) {
     for (int frame = 0;; frame++) {
         VBlankIntrWait();
         scanKeys();
-        u16 k = keysDownRepeat();
+        // read once a frame: keysDown() empties what it returns, so a second call sees nothing (that hid A)
+        u16 k = keysDownRepeat(), d = keysDown();
         if (has_clock && frame % 60 == 0) {         // the time in the header, once a second
             int minute = now.minute;
             if (rtc_read(&now) && now.minute != minute) draw_header();
         }
-        if (keysDown() & KEY_SELECT) {
+        if (d & KEY_SELECT) {
             settings_screen();
             draw_all();
             gfx_present();
@@ -542,13 +562,19 @@ int main(void) {
             else if (k & KEY_UP) move_to(sel > 0 ? sel - 1 : count - 1);
             else if (k & KEY_RIGHT) move_to(sel + ROWS);
             else if (k & KEY_LEFT) move_to(sel - ROWS);
-            if (keysDown() & KEY_A) {
+            if (d & KEY_A) {
                 Item *it = &items[shown[sel]];
                 char t[48];
                 put_s(put_s(t, L(LOADING)), it->name);
                 draw_footer(t);
                 gfx_fade_out();
-                ez_boot(it->offset, it->save_offset);
+                char seen[5];
+                if (ez_open_game(it->offset, it->save_offset, it->code, seen))
+                    ez_boot(it->offset, it->save_offset);
+                // the cart did not switch to the game: say so instead of resetting into this menu again
+                put_s(put_s(put_s(put_s(t, L(NOT_OPENED)), it->code), " / "), seen);
+                footer_text(t, C_ACCENT);
+                gfx_fade_in();
             }
         }
         gfx_present();

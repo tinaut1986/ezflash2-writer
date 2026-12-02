@@ -9,4 +9,5 @@
 
 void ez_reg(u32 addr, u16 value);
 void ez_show_cart_start(void);
+int ez_open_game(u32 cart_offset, u32 save_offset_4k, const char *code, char seen[5]);
 void ez_boot(u32 cart_offset, u32 save_offset_4k) __attribute__((noreturn));

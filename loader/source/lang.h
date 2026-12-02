@@ -25,6 +25,7 @@ enum {
     T_THEME,
     T_LIGHT,
     T_DARK,
+    T_NOT_OPENED,
     T_NO_CLOCK,
     T_COUNT
 };

@@ -27,6 +27,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Tema",
         "Claro",
         "Oscuro",
+        "No se abre: ",
         "Sin reloj",
     },
     {   // en
@@ -52,6 +53,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Theme",
         "Light",
         "Dark",
+        "Did not open: ",
         "No clock",
     },
     {   // fr
@@ -77,6 +79,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Th\xe8""me",
         "Clair",
         "Sombre",
+        "Ne s'ouvre pas : ",
         "Pas d'horloge",
     },
     {   // de
@@ -102,6 +105,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Design",
         "Hell",
         "Dunkel",
+        "Startet nicht: ",
         "Keine Uhr",
     },
     {   // it
@@ -127,6 +131,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Tema",
         "Chiaro",
         "Scuro",
+        "Non si apre: ",
         "Nessun orologio",
     },
     {   // pt
@@ -152,6 +157,7 @@ const char *const lang_text[LANG_COUNT][T_COUNT] = {
         "Tema",
         "Claro",
         "Escuro",
+        "N\xe3""o abre: ",
         "Sem rel\xf3""gio",
     },
 };

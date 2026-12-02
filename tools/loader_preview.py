@@ -1,4 +1,4 @@
-"""Build a small test cart image for looking at the own loader in an emulator (mGBA): the loader as item 0,
+﻿"""Build a small test cart image for looking at the own loader in an emulator (mGBA): the loader as item 0,
 then a list of made-up 32 KiB "games" (copies of the loader's header) with menu names, saves and one free gap.
 
 Usage: python tools/loader_preview.py out.gba [games]
@@ -10,7 +10,7 @@ from ezflash2 import gaps, own_loader  # noqa: E402
 from ezflash2.addgame import NAME_TABLE  # noqa: E402
 from ezflash2.cart import BLOCK  # noqa: E402
 
-NAMES = ['Final Fantasy VI Advance', 'Pokemon Verde Hoja', '(libre)', 'The Legend of Zelda: The Minish Cap',
+NAMES = ['Final Fantasy VI Advance', 'Pokemon LeafGreen', '(libre)', 'The Legend of Zelda: The Minish Cap',
          'Advance Wars', 'Golden Sun', 'Metroid Fusion', 'Castlevania: Aria of Sorrow', 'Mother 3',
          'Fire Emblem', 'Kirby & the Amazing Mirror', 'Wario Ware, Inc.', 'Mario Kart Super Circuit',
          'Tactics Ogre: The Knight of Lodis', 'Sonic Advance 2']

@@ -214,6 +214,7 @@ static void draw_footer(const char *busy) {
 
 static void draw_all(void) {
     draw_header();
+    gfx_bg(0, HEADER_H + 1, SCREEN_W, LIST_Y - HEADER_H - 1);    // the strip between the title line and the list
     if (count) {
         draw_list();
     } else {

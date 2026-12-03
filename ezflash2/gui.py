@@ -33,12 +33,14 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gamedb, gaps, original, own_loader, saves, theme, winusb_driver
+from . import gamedb, gaps, journal, original, own_loader, saves, theme, winusb_driver
 from .info_panel import GameInfo, InfoPanel
 from .flash import ERASE
 from .paths import documents_dir, downloads_dir
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
+# jobs that write to an EZ-Flash II: each is noted in journal.py while it runs (MainWindow.write_label)
+WRITE_JOBS = ('add', 'remove', 'compact', 'save_import', 'loader', 'restore', 'restore_backup')
 
 STATE_TEXT = {
     'absent': ('Grabador no conectado', 'Conecta el grabador EZ-Writer por USB.', '#7a7f87'),
@@ -264,8 +266,8 @@ class Worker(QObject):
             if not quiet:
                 self.log.emit(traceback.format_exc())
             self.failed.emit(job, tr('El grabador ha dejado de responder. Desenchúfalo, espera unos segundos y vuelve '
-                                     'a enchufarlo. Si estabas escribiendo, comprueba la tarjeta y, si hace falta, '
-                                     'usa «Restaurar instantánea…».'))
+                                     'a enchufarlo, sin sacar la tarjeta. Si estaba escribiendo, al volver te '
+                                     'propondrá dejar la tarjeta como estaba antes.'))
         except usb.core.USBError as e:
             if getattr(e, 'errno', None) == 13 or 'Access denied' in str(e):
                 self.error_kind = 'busy'
@@ -744,6 +746,14 @@ class Worker(QObject):
         finally:
             c.close()
 
+    def job_recover(self, note):
+        """Undo a write that was cut (journal.py)."""
+        c = self._open_for_write()
+        try:
+            return {'changed': journal.undo(c, note, progress=self._prog), 'label': note['label']}
+        finally:
+            c.close()
+
 
 class MainWindow(QMainWindow):
     request = Signal(str, object)
@@ -763,6 +773,7 @@ class MainWindow(QMainWindow):
         self.save_states = {}           # row -> saves.save_state
         self.original = None            # header info of an original (retail) cart in the writer
         self.cart_sig = None            # what the list belongs to (cart.header_sig), for the slot poll
+        self.recovery_asked = False     # a cut write (journal.py) was offered for undoing; asked once per time
         self.clock_dlg = None           # the "Reloj de la tarjeta" window while it is open
         self.pending_sig = None
 
@@ -1093,10 +1104,21 @@ class MainWindow(QMainWindow):
             # a click during the background poll: run it as soon as the poll is done
             self._queued = (job, arg, progress, auto)
             return
+        label = self.write_label(job, arg)
+        if label and journal.pending(self.snap_dir()):
+            # an earlier write was cut and not settled: settle it first, or the new note would hide it
+            self.recovery_asked = False
+            self.offer_recovery()
+            if journal.pending(self.snap_dir()) or not self.idle():
+                if not self.busy:
+                    self.append_log(tr('Antes de escribir en la tarjeta hay que resolver la escritura sin terminar.'))
+                return
         self.busy = True
         self.job = job
         self.job_auto = auto
         self.worker.install_own_loader = settings_dialog.get(self.settings, 'own_loader')
+        if label:       # a write to the cart: noted until it ends, so a cut one is known after a replug
+            journal.begin(self.snap_dir(), job, label, redo=arg if job == 'restore' else None)
         self.set_progress_visible(progress)
         if progress:
             self.bar.setRange(0, 0)     # "working" animation until the job reports its first step
@@ -1106,6 +1128,45 @@ class MainWindow(QMainWindow):
         self._rate = deque()            # (time, bytes done) over the last few seconds
         self.update_buttons()
         self.request.emit(job, arg)
+
+    @staticmethod
+    def write_label(job, arg):
+        """What a job that writes to the cart does, in words for the journal; None for the other jobs."""
+        if job == 'add':
+            return tr('añadir {names}', names=', '.join(f'«{g.name}»' for g in arg[0]))
+        if job == 'remove':
+            return tr('quitar «{name}»', name=arg[1])
+        if job == 'save_import':
+            return tr('importar la partida de «{name}»', name=arg[1])
+        return {'compact': tr('compactar'), 'loader': tr('actualizar el cargador'),
+                'restore': tr('restaurar una instantánea'),
+                'restore_backup': tr('restaurar una copia completa')}.get(job)
+
+    def offer_recovery(self):
+        """If a write to the cart was cut, offer to put the cart back as it was before it (once)."""
+        if self.recovery_asked or not self.idle() or self.state != 'warm' or self.original:
+            return
+        note = journal.pending(self.snap_dir())
+        if not note:
+            return
+        self.recovery_asked = True
+        what = (tr('Se volverá a restaurar la instantánea {path}.', path=note['redo']) if note.get('redo') else
+                tr('Se restaurarán {n} instantánea(s) hechas al empezar.', n=len(note['snapshots'])))
+        box = QMessageBox(QMessageBox.Warning, tr('Escritura sin terminar'),
+                          tr('Una escritura en la tarjeta no terminó: {label} ({when}). La tarjeta puede haber '
+                             'quedado a medias.', label=note['label'],
+                             when=datetime.datetime.strptime(note['start'], journal.STAMP).strftime('%d/%m/%Y %H:%M'))
+                          + '\n\n' + what + ' ' + tr('Hazlo con la misma tarjeta en el grabador.'), parent=self)
+        undo_btn = box.addButton(tr('Dejarla como estaba'), QMessageBox.AcceptRole)
+        keep_btn = box.addButton(tr('Dejarla como está'), QMessageBox.DestructiveRole)
+        box.addButton(tr('Más tarde'), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is undo_btn:
+            self.append_log(tr('Deshaciendo la escritura sin terminar ({label})…', label=note['label']))
+            self.start('recover', note, progress=True)
+        elif box.clickedButton() is keep_btn:
+            journal.end(self.snap_dir())
+            self.append_log(tr('Escritura sin terminar descartada: la tarjeta se queda como está.'))
 
     def poll_state(self):
         if not self.busy and not self._queued:
@@ -1164,6 +1225,8 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Reloj de la tarjeta puesto en hora: {when}', when=result['when']))
             self.update_buttons()
             return
+        if job in WRITE_JOBS + ('recover',):
+            journal.end(self.snap_dir())
         if job == 'state':
             st = result['state']
             if st == 'cold':
@@ -1209,6 +1272,8 @@ class MainWindow(QMainWindow):
             self.show_battery_warning()
             if not self.original:
                 self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
+            if result['present']:
+                QTimer.singleShot(0, self.offer_recovery)
         elif job == 'saves':
             self.saves_read(result)
         elif job == 'contacts':
@@ -1318,6 +1383,13 @@ class MainWindow(QMainWindow):
                                     tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}')
             self.scan()
             return
+        elif job == 'recover':
+            self.append_log(tr('Escritura sin terminar deshecha ({label}): {n} bloque(s) regrabados.',
+                               label=result['label'], n=result['changed']))
+            QMessageBox.information(self, tr('Tarjeta recuperada'),
+                                    tr('La tarjeta vuelve a estar como antes de: {label}.', label=result['label']))
+            self.scan()
+            return
         elif job == 'restore_backup':
             if not result['blocks'] and not result['sram']:
                 self.append_log(tr('La tarjeta ya era igual que la copia: no se ha escrito nada.'))
@@ -1362,6 +1434,11 @@ class MainWindow(QMainWindow):
             self.scan()                 # some games may be on the cart already
         if job not in ('state',):
             QMessageBox.warning(self, tr('No se pudo completar'), msg)
+        if job in WRITE_JOBS + ('recover',) and journal.pending(self.snap_dir()):
+            # part of it may be written: offer to undo it now, or once the writer answers again
+            self.recovery_asked = False
+            if not stuck:
+                QTimer.singleShot(0, self.offer_recovery)
         self.update_buttons()
 
     def done_box(self, title, text, folder):

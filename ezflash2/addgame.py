@@ -174,6 +174,8 @@ def touched_blocks(p):
     tb = {0, p.prev.offset // ERASE, (p.prev.offset + 0xBE) // ERASE}  # block 0 holds the name (password) tables
     if p.head_block is not None:
         tb.add(p.head_block)
+    elif p.start % ERASE:
+        tb.add(p.start // ERASE)    # free FF space after the previous item, programmed without an erase
     tb.update(p.erase_blocks)
     return sorted(tb)
 

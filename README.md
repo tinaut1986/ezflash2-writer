@@ -86,6 +86,9 @@ An original cart's dump is checked against No-Intro.
   back and verified. Optionally, a full backup is made before every change (Settings > Safety).
 - **Tools > Restore full backup** puts a whole backup (games and saves) back: the cart is compared with it, a
   snapshot is kept of what will change, and only the 128 KiB blocks that differ are rewritten and verified.
+- If a write is **cut** (the writer hangs or is unplugged, the app is closed), the app notices it the next time
+  the cart is read and offers to put the cart back as it was before, from that write's snapshots. The open
+  firmware puts a time limit on every wait for the flash, so a cart that does not answer does not hang it.
 - A **contact test** runs before every read and write: a dirty cart or slot is reported instead of being written
   from the wrong address.
 

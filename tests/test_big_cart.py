@@ -7,9 +7,8 @@ import pytest
 from cartsim import FakeCart, blank_cart, checksum, rom
 from ezflash2 import addgame, draft, edit, own_loader, save
 from ezflash2.addgame import AddGameError
-from ezflash2.cart import PAGE, count_pages, items_from_image
+from ezflash2.cart import PAGE, count_pages, items_from_image, size_name
 from ezflash2.flash import ERASE, Flasher, FlashError, rewrite_block
-from ezflash2.gui import size_name
 
 
 # --- the size -------------------------------------------------------------------------------------------------

@@ -81,6 +81,12 @@ def items_from_image(image):
     return walk(lambda off: image[off:off + 256] if off + 256 <= len(image) else bytes(256))
 
 
+def size_name(n):
+    """'256 Mbit', '512 Mbit', '1 Gbit' for a cart of n bytes."""
+    mbit = n * 8 // MIB
+    return f'{mbit // 1024} Gbit' if mbit >= 1024 and mbit % 1024 == 0 else f'{mbit} Mbit'
+
+
 def count_pages(probe):
     """How many 32 MiB pages the cart has (1, 2 or 4), from probe(page) = what some spots of that page hold.
 

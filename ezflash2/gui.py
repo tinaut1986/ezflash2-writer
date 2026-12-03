@@ -32,7 +32,7 @@ from .backup import BackupError, backup, export_items
 from .flash import FlashError
 from . import settings_dialog
 from .settings_dialog import SettingsDialog
-from .cart import EZCart, MIB, Item
+from .cart import EZCart, MIB, Item, size_name
 from . import draft as drafts, gamedb, gaps, journal, original, own_loader, saves, theme, winusb_driver
 from . import save as cartsave
 from .info_panel import GameInfo, InfoPanel
@@ -305,12 +305,6 @@ class ListTable(QTableWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.fit_columns()
-
-
-def size_name(n):
-    """'256 Mbit', '512 Mbit', '1 Gbit' for a cart of n bytes."""
-    mbit = n * 8 // MIB
-    return f'{mbit // 1024} Gbit' if mbit >= 1024 and mbit % 1024 == 0 else f'{mbit} Mbit'
 
 
 class Worker(QObject):

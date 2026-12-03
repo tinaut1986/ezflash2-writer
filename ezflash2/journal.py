@@ -10,6 +10,10 @@ import json
 import pathlib
 
 from . import edit
+from .cart import walk
+from .flash import ERASE
+from .i18n import tr
+from .own_loader import SETTINGS_OFFSET
 
 NAME = 'escritura-pendiente.json'
 STAMP = '%Y-%m-%d_%H%M%S'           # as in the snapshot folders' names
@@ -52,6 +56,57 @@ def pending(snap_dir):
         p.unlink(missing_ok=True)
         return None
     return note
+
+
+def _before(note):
+    """The cart as it was before the cut write, as far as the snapshots know it: {block: bytes} and the SRAM
+    (or None). Older snapshots win where they overlap: they are what undo() leaves in place last."""
+    folders = [pathlib.Path(note['redo'])] if note.get('redo') else note['snapshots']
+    blocks, sram = {}, None
+    for folder in folders:                      # newest first
+        manifest = json.loads((folder / 'instantanea.json').read_text())
+        for e in manifest['blocks']:
+            blocks[e['block']] = (folder / e['file']).read_bytes()
+        if 'sram' in manifest:
+            sram = (folder / manifest['sram']).read_bytes()
+    return blocks, sram
+
+
+def assess(cart, note, progress=None):
+    """What the cut write left on the cart, compared with its snapshots (reads only):
+
+    'same'  the cart is as it was before: nothing to undo;
+    'free'  only space after the end of the list changed (leftovers of a game being added): the list, the
+            loader and the saves are as before, so leaving it is harmless;
+    'list'  the list area (games, loader, names) or the saves changed: the cart may be broken; undo it.
+    For a cut snapshot restore, 'before' means the snapshot being restored."""
+    blocks, sram = _before(note)
+    now, total = {}, len(blocks)
+    for n, b in enumerate(sorted(blocks)):
+        data = cart.read(b * ERASE, ERASE)
+        if data != blocks[b]:
+            now[b] = data
+        if progress:
+            progress(n + 1, total, tr('Comparando con la instantánea'))
+    sram_now = cart.read_sram() if sram is not None else None
+    sram_changed = sram is not None and sram_now != sram
+    if not now and not sram_changed:
+        return {'state': 'same', 'blocks': 0, 'sram': False}
+
+    def read_before(off):
+        b = off // ERASE
+        if b in blocks and off % ERASE + 256 <= ERASE:
+            return blocks[b][off % ERASE:off % ERASE + 256]
+        return cart.read(off, 256)
+    items = walk(read_before)
+    # no list before (it could not be read): every change counts as one in the list
+    end = items[-1].offset + items[-1].size if items else 1 << 30
+    in_list = any(now[b][:max(0, end - b * ERASE)] != blocks[b][:max(0, end - b * ERASE)] for b in now)
+    # the saves of the listed games come first in the SRAM; what is after them belongs to no game yet
+    saves_end = sum(it.save_units for it in items[1:]) * 0x1000 if items else len(sram or b'')
+    in_saves = sram_changed and (sram_now[:saves_end] != sram[:saves_end]       # and the menu's own settings:
+                                 or sram_now[SETTINGS_OFFSET:] != sram[SETTINGS_OFFSET:])
+    return {'state': 'list' if in_list or in_saves else 'free', 'blocks': len(now), 'sram': sram_changed}
 
 
 def undo(cart, note, progress=None):

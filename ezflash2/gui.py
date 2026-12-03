@@ -746,6 +746,14 @@ class Worker(QObject):
         finally:
             c.close()
 
+    def job_assess(self, note):
+        """What a cut write left on the cart (journal.assess); reads only."""
+        c = self._open_for_write()
+        try:
+            return {'note': note, 'found': journal.assess(c, note, progress=self._prog)}
+        finally:
+            c.close()
+
     def job_recover(self, note):
         """Undo a write that was cut (journal.py)."""
         c = self._open_for_write()
@@ -1143,23 +1151,50 @@ class MainWindow(QMainWindow):
                 'restore_backup': tr('restaurar una copia completa')}.get(job)
 
     def offer_recovery(self):
-        """If a write to the cart was cut, offer to put the cart back as it was before it (once)."""
+        """If a write to the cart was cut, find out what it left (a read-only job) and then ask (once)."""
         if self.recovery_asked or not self.idle() or self.state != 'warm' or self.original:
             return
         note = journal.pending(self.snap_dir())
         if not note:
             return
         self.recovery_asked = True
-        what = (tr('Se volverá a restaurar la instantánea {path}.', path=note['redo']) if note.get('redo') else
-                tr('Se restaurarán {n} instantánea(s) hechas al empezar.', n=len(note['snapshots'])))
-        box = QMessageBox(QMessageBox.Warning, tr('Escritura sin terminar'),
-                          tr('Una escritura en la tarjeta no terminó: {label} ({when}). La tarjeta puede haber '
-                             'quedado a medias.', label=note['label'],
-                             when=datetime.datetime.strptime(note['start'], journal.STAMP).strftime('%d/%m/%Y %H:%M'))
-                          + '\n\n' + what + ' ' + tr('Hazlo con la misma tarjeta en el grabador.'), parent=self)
-        undo_btn = box.addButton(tr('Dejarla como estaba'), QMessageBox.AcceptRole)
-        keep_btn = box.addButton(tr('Dejarla como está'), QMessageBox.DestructiveRole)
+        self.append_log(tr('Una escritura no terminó ({label}): comparando la tarjeta con su instantánea…',
+                           label=note['label']))
+        self.start('assess', note, progress=True)
+
+    def ask_recovery(self, note, found):
+        """The question about a cut write, with what it actually left on the cart (journal.assess)."""
+        if found['state'] == 'same':
+            journal.end(self.snap_dir())
+            self.append_log(tr('La escritura cortada ({label}) no llegó a cambiar nada: la tarjeta está como antes.',
+                               label=note['label']))
+            return
+        when = datetime.datetime.strptime(note['start'], journal.STAMP).strftime('%d/%m/%Y %H:%M')
+        text = tr('Una escritura en la tarjeta no terminó: {label} ({when}).', label=note['label'], when=when)
+        if found['state'] == 'free':
+            text += '\n\n' + tr('La lista de juegos, el cargador y las partidas están como antes. El corte solo dejó '
+                                'restos en el espacio libre, que no salen en el menú y se borran al añadir el '
+                                'siguiente juego. Puedes dejar la tarjeta así sin problema.')
+        else:
+            text += '\n\n' + tr('La lista de juegos, el cargador o las partidas se quedaron a medio cambiar ({n} '
+                                'bloque(s) distintos). Así la tarjeta puede no arrancar o tener un juego roto: '
+                                'conviene deshacerlo.', n=found['blocks'])
+        if note.get('redo'):
+            text += '\n\n' + tr('«Terminar la restauración» vuelve a restaurar la instantánea {path}.',
+                                path=note['redo'])
+            undo_label = tr('Terminar la restauración')
+        else:
+            text += '\n\n' + tr('«Deshacer lo que se grabó» devuelve los bloques que tocó a como estaban al empezar, '
+                                'desde sus instantáneas. «No tocar la tarjeta» no escribe nada.')
+            undo_label = tr('Deshacer lo que se grabó')
+        text += ' ' + tr('Hazlo con la misma tarjeta en el grabador.')
+        recommended = found['state'] == 'list'
+        box = QMessageBox(QMessageBox.Warning if recommended else QMessageBox.Information,
+                          tr('Escritura sin terminar'), text, parent=self)
+        undo_btn = box.addButton(undo_label + (tr(' (recomendado)') if recommended else ''), QMessageBox.AcceptRole)
+        keep_btn = box.addButton(tr('No tocar la tarjeta'), QMessageBox.DestructiveRole)
         box.addButton(tr('Más tarde'), QMessageBox.RejectRole)
+        box.setDefaultButton(undo_btn if recommended else keep_btn)
         box.exec()
         if box.clickedButton() is undo_btn:
             self.append_log(tr('Deshaciendo la escritura sin terminar ({label})…', label=note['label']))
@@ -1383,6 +1418,10 @@ class MainWindow(QMainWindow):
                                     tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}')
             self.scan()
             return
+        elif job == 'assess':
+            self.update_buttons()
+            self.ask_recovery(result['note'], result['found'])
+            return
         elif job == 'recover':
             self.append_log(tr('Escritura sin terminar deshecha ({label}): {n} bloque(s) regrabados.',
                                label=result['label'], n=result['changed']))
@@ -1434,6 +1473,8 @@ class MainWindow(QMainWindow):
             self.scan()                 # some games may be on the cart already
         if job not in ('state',):
             QMessageBox.warning(self, tr('No se pudo completar'), msg)
+        if job == 'assess':
+            self.recovery_asked = False     # not asked yet: ask the next time the cart is read
         if job in WRITE_JOBS + ('recover',) and journal.pending(self.snap_dir()):
             # part of it may be written: offer to undo it now, or once the writer answers again
             self.recovery_asked = False

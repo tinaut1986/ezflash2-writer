@@ -108,3 +108,54 @@ def test_a_cut_snapshot_restore_is_run_again(cart, tmp_path):
     assert bytes(cart.image) == good
     journal.end(tmp_path)
     assert journal.pending(tmp_path) is None
+
+
+# --- what a cut write left (assess) ---------------------------------------------------------------------
+
+def note_since(tmp_path):
+    return journal.pending(tmp_path)
+
+
+def test_assess_a_cut_remove_says_the_list_changed(cart, tmp_path, monkeypatch):
+    journal.begin(tmp_path, 'remove', 'quitar', now=T0)
+    p = gaps.plan_remove(cart.read, cart.items(), 2, addgame.password_table(cart))
+    edit.snapshot(cart, p.blocks(), tmp_path, 'antes de quitar BRAVO', with_sram=True)
+    replugged = cut_after(monkeypatch, 1)
+    with pytest.raises(Cut):
+        gaps.apply(cart, p)
+    replugged()
+    found = journal.assess(cart, note_since(tmp_path))
+    assert found['state'] == 'list' and found['blocks'] >= 1
+
+
+def test_assess_a_cut_add_says_only_free_space_changed(cart, tmp_path, monkeypatch):
+    """The add stops while the game's pieces go into free space: the list is untouched."""
+    from cartsim import NorFlasher
+    journal.begin(tmp_path, 'add', 'añadir', now=T0)
+    g = addgame.prepare(rom('DELTA', 'DDDE', 300 * 1024, 'SRAM'), 'Delta')
+    p = addgame.plan(cart, g, cart.items())
+    edit.snapshot(cart, addgame.touched_blocks(p), tmp_path, 'antes de añadir Delta', with_sram=True)
+    real, sent = NorFlasher.program, []
+
+    def program(self, off, data):
+        sent.append(off)
+        if len(sent) <= 3:
+            real(self, off, data)
+    monkeypatch.setattr(NorFlasher, 'program', program)
+    with pytest.raises(addgame.FlashError):
+        addgame.append(cart, g, cart.items())        # also clears the new game's save area, after the others
+    found = journal.assess(cart, note_since(tmp_path))
+    assert found['state'] == 'free' and found['blocks'] >= 1
+
+
+def test_assess_says_same_when_nothing_was_written(cart, tmp_path):
+    journal.begin(tmp_path, 'compact', 'compactar', now=T0)
+    edit.snapshot(cart, [0, 3], tmp_path, 'antes de compactar', with_sram=True)
+    assert journal.assess(cart, note_since(tmp_path)) == {'state': 'same', 'blocks': 0, 'sram': False}
+
+
+def test_assess_a_changed_save_counts(cart, tmp_path):
+    journal.begin(tmp_path, 'save_import', 'importar', now=T0)
+    edit.snapshot(cart, [], tmp_path, 'antes de importar', with_sram=True)
+    cart.sram[0x100] ^= 0xFF                          # inside ALPHA's save
+    assert journal.assess(cart, note_since(tmp_path))['state'] == 'list'

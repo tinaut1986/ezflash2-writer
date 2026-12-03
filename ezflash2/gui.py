@@ -857,7 +857,6 @@ class MainWindow(QMainWindow):
         # the games' space (32 MB) and, to its right and smaller, the saves' own space (the SRAM)
         self.usage = UsageBar(CART_BYTES)
         self.save_usage = UsageBar(SRAM_UNITS * saves.UNIT)
-        cl.addLayout(self.bars_row(self.usage, self.save_usage))
         self.save_usage.part_clicked.connect(lambda k: self.select_from_bar(k) if k >= 0 else None)
         # pending changes: what is waiting to be written, and the buttons that write or drop it
         self.pending_row = QWidget()
@@ -880,7 +879,6 @@ class MainWindow(QMainWindow):
         for b in (self.compare_btn, self.undo_btn, self.discard_btn, self.save_btn):
             pend.addWidget(b)
         self.pending_row.hide()
-        cl.addWidget(self.pending_row)
         QShortcut(QKeySequence('Ctrl+Z'), self, self.undo_change)
         QShortcut(QKeySequence('Ctrl+S'), self, self.save_changes)
         # what can be done with the selected row(s): always there, so the table does not jump
@@ -915,7 +913,6 @@ class MainWindow(QMainWindow):
         for b in self.sel_buttons:
             sel.addWidget(b)
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
-        cl.addWidget(sel_row)
         self.table = ListTable(0, 7)
         self.table.rename_requested.connect(self.rename_selected)
         self.table.row_dropped.connect(self.row_dropped)
@@ -978,7 +975,10 @@ class MainWindow(QMainWindow):
         lists = QWidget()
         ll = QVBoxLayout(lists)
         ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self.pending_row)
         ll.addWidget(self.will_label)
+        ll.addLayout(self.bars_row(self.usage, self.save_usage))
+        ll.addWidget(sel_row)
         self.lists_split = QSplitter(Qt.Vertical)
         self.lists_split.addWidget(self.table)
         self.lists_split.addWidget(now_box)

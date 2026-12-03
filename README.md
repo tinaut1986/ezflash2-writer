@@ -29,7 +29,9 @@ ROM, back up and restore the save.
 
 ## What you need
 
-- The **EZ-Flash II** cartridge (tested with the 256 Mbit one) and its **EZ-Writer** USB writer.
+- The **EZ-Flash II** cartridge (tested with the 256 Mbit one) and its **EZ-Writer** USB writer. 512 Mbit and
+  1 Gbit carts are recognised (by reading only), shown and backed up whole, but for now the app writes only in
+  their first 32 MB (writing further is not confirmed yet).
 - A PC with Windows 10/11 (64-bit), Linux (x86-64) or macOS. No Python needed for the packaged app.
 - On Windows, the WinUSB driver for the writer: the installer puts it in place (see [Install](#install)).
 

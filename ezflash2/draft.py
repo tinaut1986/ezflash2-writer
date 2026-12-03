@@ -127,7 +127,7 @@ class Draft:
                 return k
             if self.end() + size > CART_BYTES:
                 raise AddGameError(tr('No cabe: necesita {need} y quedan {free}.', need=f'{size / 2**20:.2f} MB',
-                                      free=f'{(CART_BYTES - self.end()) / 2**20:.2f} MB'))
+                                      free=f'{max(0, CART_BYTES - self.end()) / 2**20:.2f} MB'))
             if self.units_used() + need > SRAM_UNITS:
                 raise AddGameError(tr('No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los '
                                       '252 KB para partidas de la tarjeta.', need=need * 4,

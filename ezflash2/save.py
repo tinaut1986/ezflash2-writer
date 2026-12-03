@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from . import own_loader
 from .addgame import NAME_TABLE, NAME_TABLE_END, AddGameError, placed_image
 from .cart import walk
-from .flash import ERASE, rewrite_block
+from .flash import ERASE, WRITABLE, rewrite_block
 from .gaps import _record, gap_header, logo_of
 from .i18n import tr
 from .savepatch import move_save
@@ -62,7 +62,8 @@ def plan(cart, draft, install_loader=False, progress=None, cancelled=lambda: Fal
     pw_off = None if install_loader else _password_table(cart)
     entries, offsets = draft.entries, draft.offsets()
     end = draft.end()
-    if end > 32 * 2**20:
+    base_end = draft.base[-1].offset + draft.base[-1].size
+    if end > max(WRITABLE, base_end):
         raise AddGameError(tr('Los juegos no caben en la tarjeta.'))
 
     patches = {}            # offset -> bytes (whole items or small changes)
@@ -149,6 +150,9 @@ def plan(cart, draft, install_loader=False, progress=None, cancelled=lambda: Fal
     # the blocks: what they hold now (read twice) and what they will hold
     touched = sorted({b for off, data in patches.items()
                       for b in range(off // ERASE, (off + len(data) - 1) // ERASE + 1)})
+    if any((b + 1) * ERASE > WRITABLE for b in touched):
+        raise AddGameError(tr('Estos cambios tendrían que grabar más allá de los primeros 32 MB de la tarjeta, y la '
+                              'app todavía no sabe grabar ahí. No se ha escrito nada.'))
     old_blocks, new_blocks = {}, {}
     for n, b in enumerate(touched):
         if cancelled():

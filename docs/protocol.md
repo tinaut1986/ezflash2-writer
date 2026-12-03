@@ -183,7 +183,13 @@ New commands:
 
 ## Still open
 
-- Exact meaning of `0x09C40000` / `0x09C00000`; paging on a real 1 Gbit cart.
+- Exact meaning of `0x09C40000` / `0x09C00000`.
+- Bigger carts (issue #13). The size is found by reading only (`cart.count_pages`): some spots of page 0 are
+  compared with pages 1 and 2 through the page register; a 256 Mbit cart shows page 0 again on every page
+  (seen on the owner's cart). Reading and backing up a whole 512 Mbit / 1 Gbit cart selects the pages as
+  EZClient's backup path does. Writing stays in page 0 (`flash.WRITABLE`, checked in `flash`, `save.plan` and
+  `edit.restore_backup` before anything is written) until EZClient's write path past 32 MiB is understood.
+  Not tried on a real 512 Mbit / 1 Gbit cart.
 - What EZClient's 281-command block to halfwords 0x52-0x54 / 0x62-0x64 talks to (CPLD or RTC); the app does
   not need it.
 - Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.

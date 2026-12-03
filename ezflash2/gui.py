@@ -38,7 +38,12 @@ from . import save as cartsave
 from .info_panel import GameInfo, InfoPanel
 from .paths import documents_dir, downloads_dir
 
-CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
+CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II; a bigger cart's size comes with the scan (cart.count_pages)
+
+
+def _loader_past_32():
+    return tr('La lista de esta tarjeta pasa de los primeros 32 MB y el cargador propio todavía no ve más allá: '
+              'se deja el cargador que tiene.')
 # jobs that write to an EZ-Flash II: each is noted in journal.py while it runs (MainWindow.write_label)
 WRITE_JOBS = ('save', 'loader', 'restore', 'restore_backup')
 
@@ -302,6 +307,12 @@ class ListTable(QTableWidget):
         self.fit_columns()
 
 
+def size_name(n):
+    """'256 Mbit', '512 Mbit', '1 Gbit' for a cart of n bytes."""
+    mbit = n * 8 // MIB
+    return f'{mbit // 1024} Gbit' if mbit >= 1024 and mbit % 1024 == 0 else f'{mbit} Mbit'
+
+
 class Worker(QObject):
     """Runs one job at a time on its own thread."""
     progress = Signal(object, object, str)
@@ -394,7 +405,8 @@ class Worker(QObject):
                     return {'present': False, 'items': [], 'original': info, 'sig': sig}
                 return {'present': False, 'items': [], 'sig': sig}
             items = c.items()
-            return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig}
+            return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig,
+                    'cart_bytes': c.size}
 
     def job_saves(self, sig):
         """The whole SRAM, for the list's save column and the battery check; only shown, never written back.
@@ -422,7 +434,7 @@ class Worker(QObject):
         c.present = c.open()
         try:
             self._precheck(c)
-            return backup(out_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+            return backup(out_dir, c.size, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
         finally:
             c.close()
 
@@ -461,6 +473,11 @@ class Worker(QObject):
         items = c.items()
         if not items or own_loader.is_current(c.read, items[0]):
             return None
+        if not own_loader.fits(items):
+            if force:
+                raise AddGameError(_loader_past_32())
+            self.log.emit(_loader_past_32())
+            return None
         p = own_loader.plan_install(c.read, items)
         if own_loader.is_own(items[0]):         # an older version of the own loader: just replace it
             snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de actualizar el cargador propio'))
@@ -494,7 +511,7 @@ class Worker(QObject):
 
     def _full_backup(self, c, snap_dir):
         self.log.emit(tr('Copia completa antes del cambio (ajuste activado)…'))
-        out = backup(snap_dir, CART_BYTES, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+        out = backup(snap_dir, c.size, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
         self.log.emit(tr('Copia completa guardada en {path}', path=out))
 
     def job_save(self, arg):
@@ -507,6 +524,9 @@ class Worker(QObject):
             items = c.items()
             install = (self.install_own_loader and bool(items)
                        and not own_loader.is_current(c.read, items[0]))
+            if install and not own_loader.fits(items):
+                self.log.emit(_loader_past_32())
+                install = False
             p = cartsave.plan(c, d, install_loader=install, progress=self._prog, cancelled=lambda: self._cancel)
             if p.loader_original is not None:
                 kept = own_loader.save_original(p.loader_original)
@@ -706,7 +726,7 @@ class Worker(QObject):
         folder, snap_dir = arg
         c = self._open_for_write()
         try:
-            res = edit.restore_backup(c, folder, snap_dir, CART_BYTES, progress=self._prog,
+            res = edit.restore_backup(c, folder, snap_dir, c.size, progress=self._prog,
                                       cancelled=lambda: self._cancel)
             return dict(res, folder=folder)
         finally:
@@ -749,6 +769,7 @@ class MainWindow(QMainWindow):
         self.cart_sig = None            # what the list belongs to (cart.header_sig), for the slot poll
         self.recovery_asked = False     # a cut write (journal.py) was offered for undoing; asked once per time
         self.draft = None               # the pending changes (draft.py); self.items / self.names show them
+        self.cart_bytes = CART_BYTES    # the cart's flash, as the last scan found it
         self.base_items, self.base_names = [], []     # the list as read from the cart
         self.clock_dlg = None           # the "Reloj de la tarjeta" window while it is open
         self.pending_sig = None
@@ -1373,6 +1394,8 @@ class MainWindow(QMainWindow):
             self.pending_sig = None
             self.sram, self.save_states = None, {}      # filled by the 'saves' job that follows
             self.original = result.get('original')
+            self.cart_bytes = result.get('cart_bytes', CART_BYTES)
+            self.usage.total = self.now_usage.total = self.cart_bytes
             self.take_list(result['items'], result.get('names', []))
             row, self.select_after_scan = getattr(self, 'select_after_scan', None), None
             if row is not None and row < len(self.items):
@@ -1389,7 +1412,10 @@ class MainWindow(QMainWindow):
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
             else:
-                self.cart_title.setText('EZ-Flash II · 256 Mbit')
+                self.cart_title.setText('EZ-Flash II · ' + size_name(self.cart_bytes))
+                if self.cart_bytes > CART_BYTES:
+                    self.append_log(tr('Tarjeta de {size}: se lee y se copia entera, pero de momento la app solo graba '
+                                       'en los primeros 32 MB.', size=size_name(self.cart_bytes)))
                 self.update_detail()
                 if any(it.save_units for it in self.items[1:]):
                     QTimer.singleShot(0, lambda sig=self.cart_sig: self.read_saves(sig))
@@ -1800,7 +1826,8 @@ class MainWindow(QMainWindow):
         used = sum(it.size for k, it in enumerate(self.items) if k == 0 or not it.is_gap)
         in_gaps = sum(it.size for k, it in enumerate(self.items) if k > 0 and it.is_gap)
         detail = tr('{n} elementos · {used} usados de {total} · {free} libres',
-                    n=len(self.items), used=human(used), total=human(CART_BYTES), free=human(CART_BYTES - used))
+                    n=len(self.items), used=human(used), total=human(self.cart_bytes),
+                    free=human(self.cart_bytes - used))
         if in_gaps:
             detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
         units = sum(it.save_units for it in self.items[1:] if not it.is_gap)
@@ -2430,7 +2457,7 @@ class MainWindow(QMainWindow):
         if not d:
             return
         try:
-            image, sram, games = edit.load_backup(d, CART_BYTES, EZCart.SRAM_BYTES)
+            image, sram, games = edit.load_backup(d, self.cart_bytes, EZCart.SRAM_BYTES)
         except (OSError, ValueError, AddGameError) as e:
             QMessageBox.warning(self, tr('Restaurar'), str(e))
             return

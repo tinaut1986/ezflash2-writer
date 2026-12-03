@@ -19,6 +19,9 @@ EZ_FLASH_IDS = (0x2212, 0x2200, 0x2212, 0x2200)
 PAGE = 32 * MIB
 BLOCK = 32 * 1024  # loader list unit
 WINDOW = 128 * 1024  # sequential reads wrap here (cart counter covers A1-A16 only)
+# Where the size check compares page 0 with the other pages (64 bytes each): the loader, its list area, and
+# spots spread over the 32 MiB.
+SIZE_PROBES = (0, 0x40, 0x7FC0, 0x18000, 0x100000, 0x800000, 0x1000000, PAGE - 0x40)
 HEADER_LOGO = bytes.fromhex('24ffae51699aa2213d84820a84e409ad11248b98c0817f21a352be199309ce20')
 
 
@@ -78,11 +81,25 @@ def items_from_image(image):
     return walk(lambda off: image[off:off + 256] if off + 256 <= len(image) else bytes(256))
 
 
+def count_pages(probe):
+    """How many 32 MiB pages the cart has (1, 2 or 4), from probe(page) = what some spots of that page hold.
+
+    The page register (0x09880000) of a smaller cart ignores the bits it has no flash for, so its pages show
+    page 0 again: seen on a 256 Mbit cart, where all 4 pages show the EZLoader (docs/protocol.md). Page 1 like
+    page 0: 256 Mbit; page 2 like page 0: 512 Mbit; neither: 1 Gbit. If page 0 does not read the same twice
+    (a bad contact) the answer is 1: a cart taken for smaller than it is only loses the use of its end."""
+    base = probe(0)
+    if base != probe(0) or probe(1) == base:
+        return 1
+    return 2 if probe(2) == base else 4
+
+
 class EZCart:
     def __init__(self, writer=None):
         self.w = writer or Writer()
         self.page = None
         self.original = None
+        self.size = PAGE            # bytes of flash, from open(): 32, 64 or 128 MiB
 
     # --- low level ----------------------------------------------------------------
     def _write16(self, hw, value):
@@ -148,6 +165,10 @@ class EZCart:
         w.cmd(b'\x06')
         w.cmd(b'\x05')
         self.select_page(0)
+        if present:
+            self.size = PAGE * count_pages(
+                lambda page: b''.join(self.read(page * PAGE + o, 64) for o in SIZE_PROBES))
+            self.select_page(0)
         return present
 
     def close(self):

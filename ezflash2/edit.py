@@ -5,7 +5,7 @@ import json
 import pathlib
 
 from .addgame import AddGameError
-from .flash import ERASE, rewrite_block
+from .flash import ERASE, WRITABLE, rewrite_block
 from .i18n import tr
 
 
@@ -167,6 +167,10 @@ def restore_backup(cart, folder, snap_dir, cart_bytes, progress=None, cancelled=
         if cart.read(b * ERASE, ERASE) != image[b * ERASE:(b + 1) * ERASE]:
             differ.append(b)
         tell(b + 1, nblocks, tr('Comparando con la copia'))
+    past = [b for b in differ if (b + 1) * ERASE > WRITABLE]
+    if past:
+        raise AddGameError(tr('La copia es distinta de la tarjeta más allá de los primeros 32 MB ({n} bloque(s)), y la '
+                              'app todavía no sabe grabar ahí. No se ha escrito nada.', n=len(past)))
     sram_differs = sram is not None and cart.read_sram() != sram
     if not differ and not sram_differs:
         return {'blocks': 0, 'sram': False, 'snapshot': None}

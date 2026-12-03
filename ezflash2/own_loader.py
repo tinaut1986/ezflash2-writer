@@ -29,6 +29,13 @@ def loader_bytes():
     return IMAGE.read_bytes()
 
 
+def fits(items):
+    """The own loader reads the list straight from the first 32 MiB the GBA sees (it does not move the ROM
+    window the way the EZLoader does): a list that goes past them, on a bigger cart, would lose games from
+    its menu."""
+    return not items or items[-1].offset + items[-1].size <= 32 * 2**20
+
+
 def is_current(read, item0):
     """True when item 0 is already this version of the own loader (code, header and padding up to the
     name table as item_image would write them)."""

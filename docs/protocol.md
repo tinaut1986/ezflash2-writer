@@ -188,8 +188,21 @@ New commands:
   compared with pages 1 and 2 through the page register; a 256 Mbit cart shows page 0 again on every page
   (seen on the owner's cart). Reading and backing up a whole 512 Mbit / 1 Gbit cart selects the pages as
   EZClient's backup path does. Writing stays in page 0 (`flash.WRITABLE`, checked in `flash`, `save.plan` and
-  `edit.restore_backup` before anything is written) until EZClient's write path past 32 MiB is understood.
+  `edit.restore_backup` before anything is written) until it can be tried on a real cart.
   Not tried on a real 512 Mbit / 1 Gbit cart.
+  EZClient v3.26's write path past 32 MiB, read from its code (class with vtable 0x45C814, game-write loop
+  around 0x4182ED-0x419990, window state in `[obj+0x355c]`), when the cart is bigger than 32 MiB:
+  - Before each 32 KiB chunk it works out the window as `(offset >> 15) & 0x1FC00`, i.e. `page * 0x400`
+    (0, 0x400, 0x800, 0xC00 on 1 Gbit). If that differs from the current one: +0x40 (`0x09C40000 = 0xD2FF`),
+    +0x48 (page register `0x09880000` = window), +0x3C (`0x09C40000 = 0x15FF`), +0x1C (AMD reset). This is
+    the same sequence as `cart.select_page`, which already reads every page.
+  - Erase (+0x30) and program (+0x24) then get the full cart offset; the address sent is
+    `(offset >> 1) & 0xFFFFFF` and the erase block `(offset >> 17) & 0xFE`, so the high bits drop out and
+    the write lands at the same place inside the selected page. Our commands do the same with a block in
+    0-255 and a 24-bit address.
+  - After writing it puts window 0 back (0x41936D, 0x4198EF), as the list rewrite at 0x4062F0 does.
+  So writing past 32 MiB looks like: `select_page(off // PAGE)`, write mode, then erase/program at
+  `off % PAGE`. Nothing in this is tried on hardware yet.
 - What EZClient's 281-command block to halfwords 0x52-0x54 / 0x62-0x64 talks to (CPLD or RTC); the app does
   not need it.
 - Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.

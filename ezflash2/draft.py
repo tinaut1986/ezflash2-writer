@@ -40,6 +40,7 @@ class Entry:
     game: object = None         # addgame.PreparedGame, for 'new'
     save: object = None         # None: as it is; 'empty'; 'keep' (a replaced game's save: from src_save); bytes
     notes: set = field(default_factory=set)   # what changed, for the list: 'name', 'save', 'new', 'moved'
+    replaces: tuple = None      # ('new') the game on the cart it takes the place of: (index in the cart's list, name)
 
     @property
     def is_gap(self):
@@ -50,6 +51,7 @@ class Draft:
     def __init__(self, items, names):
         """items: the cart's list (cart.Item, item 0 the loader); names: the menu names of items[1:]."""
         self.base = list(items)
+        self.base_names = [names[k - 1] if k - 1 < len(names) else it.title for k, it in enumerate(items[1:], 1)]
         self.loader = items[0]
         self.entries = []
         save = 0
@@ -152,6 +154,10 @@ class Draft:
         if keep_save:
             save = old.save if isinstance(old.save, bytes) else 'keep'
         e = self._new(game, units, save)
+        if old.kind == 'cart':
+            e.replaces = (old.src_index, old.name)
+        elif old.kind == 'new':
+            e.replaces = old.replaces
         if keep_save and old.kind == 'cart':
             e.src_save = old.src_save
         elif keep_save and old.kind == 'new' and old.save == 'keep':
@@ -241,3 +247,29 @@ class Draft:
             if not e.is_gap and any(x.is_gap for x in self.entries[:k]):
                 e.notes.add('moved')
         self.entries = [e for e in self.entries if not e.is_gap]
+
+    # --- what saving will do ------------------------------------------------------------------------------
+    def summary(self):
+        """The result of all the pending changes together, against the list read from the cart (not the steps
+        that led to it): what is added, replaced, removed, moved, renamed, which saves are imported, how much
+        has to be written and how much is left free."""
+        offsets = self.offsets()
+        kept = {e.src_index for e in self.entries if e.kind == 'cart'}
+        replaced = [(e.replaces[1], e.name) for e in self.entries if e.kind == 'new' and e.replaces]
+        gone_by_replace = {e.replaces[0] for e in self.entries if e.kind == 'new' and e.replaces}
+        out = {
+            'added': [e.name for e in self.entries if e.kind == 'new' and not e.replaces],
+            'replaced': replaced,
+            'removed': [self.base_names[k - 1] for k, it in enumerate(self.base[1:], 1)
+                        if not is_gap(it) and k not in kept and k not in gone_by_replace],
+            'moved': [(e.name, e.size) for e, off in zip(self.entries, offsets)
+                      if e.kind == 'cart' and off != e.src.offset],
+            'renamed': [(self.base_names[e.src_index - 1], e.name) for e in self.entries
+                        if e.kind == 'cart' and e.name != self.base_names[e.src_index - 1]],
+            'saves': [e.name for e in self.entries if e.kind != 'gap' and isinstance(e.save, bytes)],
+            'gaps': sum(e.size for e in self.entries if e.is_gap),
+            'free_end': CART_BYTES - self.end(),
+        }
+        out['write'] = (sum(e.size for e in self.entries if e.kind == 'new')
+                        + sum(size for _, size in out['moved']))
+        return out

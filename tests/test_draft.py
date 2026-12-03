@@ -237,3 +237,25 @@ def test_a_draft_for_another_cart_is_refused(nor_flash):
     gaps.apply(c, gaps.plan_remove(c.read, c.items(), 1, None))
     with pytest.raises(AddGameError):
         save.plan(c, d)
+
+
+# --- the summary shown before saving -------------------------------------------------------------------------
+
+def test_summary_is_the_result_not_the_steps(nor_flash):
+    c = make('own', sizes=(400, 300, 500, 200, 150))
+    d = start(c)
+    d.rename(0, 'Primero')
+    d.remove(0)                                                  # renamed, then removed: only "removed"
+    g = addgame.prepare(rom('NEW', 'NEWE', 100 * 1024, 'SRAM'), 'Nuevo')
+    k = d.add(g)
+    d.remove(k)                                                  # added, then removed: nothing
+    rep = addgame.prepare(rom('REP', 'REPE', 400 * 1024, 'SRAM'), 'Otro')
+    d.replace(2, rep)
+    d.rename(4, 'Tres')                                          # after REP's leftover gap
+    d.move(5, 1)
+    s = d.summary()
+    assert s['added'] == [] and s['replaced'] == [('Juego 2', 'Otro')]
+    assert s['removed'] == ['Juego 0'] and s['renamed'] == [('Juego 3', 'Tres')]
+    assert [n for n, _ in s['moved']] == ['Juego 4', 'Juego 1', 'Tres']     # Tres is pushed back by Juego 4
+    assert s['write'] == len(rep.image) + sum(size for _, size in s['moved'])
+    assert s['saves'] == [] and s['gaps'] == c.items()[1].size + c.items()[3].size - len(rep.image)

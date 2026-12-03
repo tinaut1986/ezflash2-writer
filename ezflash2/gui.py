@@ -867,7 +867,12 @@ class MainWindow(QMainWindow):
         self.discard_btn.setToolTip(tr('Olvida todos los cambios pendientes: la tarjeta no se toca'))
         self.save_btn = QPushButton(tr('Guardar en la tarjeta'), objectName='primary', clicked=self.save_changes)
         self.save_btn.setToolTip(tr('Graba todos los cambios pendientes de una vez (Ctrl+S)'))
-        for b in (self.undo_btn, self.discard_btn, self.save_btn):
+        self.compare_btn = QPushButton(tr('Comparar'), checkable=True, toggled=self.show_compare)
+        self.compare_btn.setToolTip(tr('Muestra debajo la tarjeta como está ahora, para compararla con cómo quedará'))
+        self.compare_btn.blockSignals(True)
+        self.compare_btn.setChecked(self.settings.value('compare_view', False, type=bool))
+        self.compare_btn.blockSignals(False)
+        for b in (self.compare_btn, self.undo_btn, self.discard_btn, self.save_btn):
             pend.addWidget(b)
         self.pending_row.hide()
         cl.addWidget(self.pending_row)
@@ -936,8 +941,48 @@ class MainWindow(QMainWindow):
         self.gameinfo.loaded.connect(lambda _: self.refresh_info(full=True))
         self.panel = InfoPanel(self.gameinfo)
         self.panel.enable_requested.connect(self.enable_online_info)
+        # comparison (pending changes): the cart as it is now, under the list as it will be
+        self.now_table = ListTable(0, 7)
+        self.now_table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
+                                                  tr('Posición'), tr('Cabecera'), tr('Partida')])
+        for t in (self.now_table,):
+            t.setTextElideMode(Qt.ElideRight)
+            t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+            t.horizontalHeader().setStretchLastSection(False)
+            t.verticalHeader().hide()
+            t.setSelectionBehavior(QAbstractItemView.SelectRows)
+            t.setSelectionMode(QAbstractItemView.SingleSelection)
+            t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            t.setShowGrid(False)
+            t.setAlternatingRowColors(True)
+        self.now_table.itemSelectionChanged.connect(self.now_selected)
+        self.now_usage = UsageBar(CART_BYTES)
+        self.now_usage.part_clicked.connect(lambda k: self.now_table.selectRow(k) if k >= 0
+                                            else self.now_table.clearSelection())
+        self.will_label = QLabel(tr('Cómo quedará al guardar'), objectName='section')
+        now_box = QWidget()
+        nb = QVBoxLayout(now_box)
+        nb.setContentsMargins(0, 6, 0, 0)
+        self.now_label = QLabel(tr('Ahora en la tarjeta'), objectName='section')
+        nb.addWidget(self.now_label)
+        nb.addWidget(self.now_usage)
+        nb.addWidget(self.now_table, 1)
+        lists = QWidget()
+        ll = QVBoxLayout(lists)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self.will_label)
+        self.lists_split = QSplitter(Qt.Vertical)
+        self.lists_split.addWidget(self.table)
+        self.lists_split.addWidget(now_box)
+        self.lists_split.setCollapsible(0, False)
+        ll.addWidget(self.lists_split, 1)
+        self.now_box = now_box
+        now_box.hide()
+        self.will_label.hide()
+        self.info_now = None            # a row of the "now" list whose game the info panel shows
         top = QSplitter(Qt.Horizontal)
-        top.addWidget(self.table)
+        top.addWidget(lists)
         top.addWidget(self.panel)
         top.setStretchFactor(0, 1)
         top.setCollapsible(0, False)
@@ -1005,6 +1050,8 @@ class MainWindow(QMainWindow):
             a.setToolTip(tr('Guarda o descarta antes los cambios pendientes') if pending else '')
         self.compact_act.setEnabled(ready and self.draft is not None and any(it.is_gap for it in self.items[1:]))
         self.pending_row.setVisible(pending)
+        if pending != self.now_box.isVisible() and (self.compare_btn.isChecked() or not pending):
+            self.show_compare()
         for b in (self.undo_btn, self.discard_btn, self.save_btn):
             b.setEnabled(ready)
         self.loader_act.setEnabled(ready and bool(self.items) and not self.original and not pending)
@@ -1549,6 +1596,7 @@ class MainWindow(QMainWindow):
         self.show_selection_in_bar()
         self.update_placeholder()
         self.table.fit_columns()
+        self.fill_now()
 
     def take_list(self, items, names):
         """A list read from the cart: the pending changes start from it, or carry on if they were made on this
@@ -1584,6 +1632,127 @@ class MainWindow(QMainWindow):
                                           what=d.labels[-1]))
             self.pending_label.setToolTip('\n'.join(d.labels))
         self.update_buttons()
+
+    def comparing(self):
+        return self.compare_btn.isChecked() and bool(self.draft and self.draft.pending())
+
+    def show_compare(self, on=None):
+        """Show or hide the "now" list (the Comparar button), and remember it."""
+        if on is not None:
+            self.settings.setValue('compare_view', bool(on))
+        vis = self.comparing()
+        if vis != self.now_box.isVisible():
+            self.now_box.setVisible(vis)
+            self.will_label.setVisible(vis)
+            if vis:
+                h = max(self.lists_split.height(), 200)
+                self.lists_split.setSizes([h // 2, h - h // 2])
+        self.fill_now()
+
+    def now_rows(self):
+        """For each row of the cart's list now: the row it will be in after saving (None: it goes)."""
+        where = {}
+        if self.draft is not None:
+            for k, e in enumerate(self.draft.entries, 1):
+                if e.kind == 'cart' and not e.is_gap:
+                    where[e.src_index] = k
+        return where
+
+    def fill_now(self):
+        """The cart's list as read, in the "now" table: each game in the colour it has in the list above
+        (same game, same colour), and what saving does to it in the tooltip."""
+        if not self.now_box.isVisible() or self.draft is None:
+            return
+        t, items, names = self.now_table, self.base_items, self.base_names
+        where = self.now_rows()
+        replaced = {e.replaces[0]: e.name for e in self.draft.entries if e.kind == 'new' and e.replaces}
+        t.blockSignals(True)
+        t.setRowCount(len(items))
+        parts = []
+        for r, it in enumerate(items):
+            gap = r > 0 and it.is_gap
+            name = tr('(cargador)') if r == 0 else (names[r - 1] if r - 1 < len(names) else it.title)
+            if gap:
+                cells = [tr('(hueco libre)'), '', '', human(it.size), f'0x{it.offset:07X}', tr('Libre'), '']
+            else:
+                found = self.db_entry_item(it) if r > 0 else None
+                st = self.save_states.get(r)
+                save = '' if r == 0 or not it.save_units else human(it.save_units * saves.UNIT) + (
+                    {'empty': tr(', vacía'), 'data': tr(', con datos'), 'random': tr(', al azar')}.get(st, ''))
+                cells = [name, found[0]['name'] if found else (it.title or tr('(sin título)')), it.code,
+                         human(it.size), f'0x{it.offset:07X}', tr('OK') if it.header_ok else tr('Dañada'), save]
+            if r == 0:
+                color, note = item_color(0), ''
+            elif gap:
+                color, note = None, ''
+            elif r in where:
+                k = where[r]
+                color = item_color(k)
+                note = '' if self.items[k].offset == it.offset else \
+                    tr('Al guardar pasa a {pos} (fila {row})', pos=f'0x{self.items[k].offset:07X}', row=k)
+            else:
+                color = theme.c('other')
+                note = tr('Al guardar lo sustituye «{name}»', name=replaced[r]) if r in replaced else \
+                    tr('Al guardar se quita')
+            for c, text in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                if c >= 2:
+                    cell.setTextAlignment(Qt.AlignCenter)
+                if gap:
+                    cell.setForeground(QColor(theme.c('track_text')))
+                if note:
+                    cell.setToolTip(note)
+                    if r not in where:
+                        f = cell.font()
+                        f.setStrikeOut(True)
+                        cell.setFont(f)
+                        cell.setForeground(QColor(theme.c('track_text')))
+                t.setItem(r, c, cell)
+            if color:
+                t.item(r, 0).setIcon(self.swatch(color))
+            parts.append((tr('(cargador)') + ' EZLoader' if r == 0 else name, it.size, color))
+        t.blockSignals(False)
+        self.now_usage.set_parts(parts)
+        self.now_usage.set_selected({i.row() for i in t.selectionModel().selectedRows()})
+        t.fit_columns()
+
+    def now_selected(self):
+        """A row picked in the "now" list: the same game is selected in the list above (and the info panel
+        shows it); a game that goes has no row above, so the panel shows it by itself."""
+        rows = [i.row() for i in self.now_table.selectionModel().selectedRows()]
+        self.now_usage.set_selected(set(rows))
+        if len(rows) != 1:
+            return
+        r = rows[0]
+        k = 0 if r == 0 else self.now_rows().get(r)
+        if k is not None:
+            self.info_now = None
+            if self.selected_row() != k:
+                self.select_from_bar(k)
+        else:
+            self.info_now = r
+            self.table.blockSignals(True)
+            self.table.clearSelection()
+            self.table.blockSignals(False)
+            self.usage.set_selected(set())
+            self.update_buttons()
+            self.refresh_info()
+
+    def sync_now_selection(self):
+        """The row selected above, also picked out in the "now" list (its game as it is on the cart now)."""
+        if not self.now_box.isVisible():
+            return
+        r = self.selected_row()
+        e = self.entry(r) if r is not None else None
+        src = 0 if r == 0 else (e.src_index if e is not None and e.kind == 'cart' and not e.is_gap else None)
+        self.now_table.blockSignals(True)
+        if src is None:
+            self.now_table.clearSelection()
+        else:
+            self.now_table.selectRow(src)
+            self.now_table.scrollToItem(self.now_table.item(src, 0))
+        self.now_table.blockSignals(False)
+        self.now_usage.set_selected(set() if src is None else {src})
 
     def entry(self, r):
         """The draft entry shown in row r (None for the loader or without a draft)."""
@@ -1635,15 +1804,16 @@ class MainWindow(QMainWindow):
         d = self.draft
         if d is None or not d.pending() or not (self.state == 'warm' and self.idle()):
             return
-        moved = sum(e.size for k, e in enumerate(d.entries)
-                    if e.kind == 'new' or (e.kind == 'cart' and e.src.offset != self.items[k + 1].offset))
-        msg = (tr('Se grabarán en la tarjeta estos cambios:') + '\n\n'
-               + '\n'.join('  • ' + x for x in d.labels) + '\n\n'
-               + (tr('Hay que grabar {size} de juegos; el resto de la tarjeta no se toca.', size=human(moved))
-                  + '\n\n' if moved else '')
-               + tr('Antes se guarda una instantánea de todo lo que cambia en') + f'\n{self.snap_dir()}\n'
-               + tr('y cada bloque se verifica. No desenchufes nada mientras tanto. ¿Guardar?'))
-        if QMessageBox.question(self, tr('Guardar en la tarjeta'), msg) != QMessageBox.Yes:
+        sm = d.summary()
+        box = QMessageBox(QMessageBox.Question, tr('Guardar en la tarjeta'),
+                          self.summary_text(sm) + '\n\n'
+                          + tr('Antes se guarda una instantánea de todo lo que cambia en') + f'\n{self.snap_dir()}\n'
+                          + tr('y cada bloque se verifica. No desenchufes nada mientras tanto. ¿Guardar?'),
+                          QMessageBox.Yes | QMessageBox.No, self)
+        box.setDefaultButton(QMessageBox.Yes)
+        box.setDetailedText(tr('Lo que has hecho en la lista, paso a paso (al guardar solo cuenta el resultado):')
+                            + '\n' + '\n'.join(f'{n}. {x}' for n, x in enumerate(d.labels, 1)))
+        if box.exec() != QMessageBox.Yes:
             return
         pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
         label = tr('guardar {n} cambio(s): {what}', n=d.pending(), what='; '.join(d.labels))
@@ -1651,6 +1821,39 @@ class MainWindow(QMainWindow):
             label = label[:297] + '…'
         self.append_log(tr('Guardando {n} cambio(s) en la tarjeta…', n=d.pending()))
         self.start('save', (d, self.snap_dir(), self.full_backup(), label), progress=True)
+
+    @staticmethod
+    def summary_text(sm):
+        """Draft.summary() in words: how the cart will end up, not the steps that led there."""
+        def names(xs):
+            return ', '.join(f'«{x}»' for x in xs)
+        lines = []
+        if sm['added']:
+            lines.append(tr('Se añaden ({n}): {names}', n=len(sm['added']), names=names(sm['added'])))
+        for old, new in sm['replaced']:
+            lines.append(tr('«{new}» sustituye a «{old}»', new=new, old=old))
+        if sm['removed']:
+            lines.append(tr('Se quitan ({n}): {names}', n=len(sm['removed']), names=names(sm['removed'])))
+        if sm['moved']:
+            lines.append(tr('Cambian de sitio {n} juego(s), con sus partidas: {names}', n=len(sm['moved']),
+                            names=names(n for n, _ in sm['moved'])))
+        for old, new in sm['renamed']:
+            lines.append(tr('Nombre nuevo: «{old}» pasa a llamarse «{new}»', old=old, new=new))
+        if sm['saves']:
+            lines.append(tr('Partida importada: {names}', names=names(sm['saves'])))
+        if not lines:
+            lines.append(tr('La lista queda igual que está en la tarjeta.'))
+        text = tr('Al guardar, la tarjeta quedará así:') + '\n\n' + '\n'.join('  • ' + x for x in lines)
+        free = tr('Libre después: {free} al final', free=human(sm['free_end']))
+        if sm['gaps']:
+            free += tr(' y {gaps} en huecos', gaps=human(sm['gaps']))
+        text += '\n\n' + free + '.'
+        if sm['write']:
+            text += '\n' + tr('Solo se graba lo que cambia: {size} de juegos (y la lista); el resto de la tarjeta no '
+                               'se toca.', size=human(sm['write']))
+        else:
+            text += '\n' + tr('Ningún juego se mueve: solo se graban la lista, los nombres o las partidas.')
+        return text
 
     def edit_draft(self, what, *args, select=None):
         """Run one draft edit; its error, if any, is shown and nothing changes."""
@@ -1990,6 +2193,9 @@ class MainWindow(QMainWindow):
 
     def show_selection_in_bar(self):
         self.usage.set_selected({i.row() for i in self.table.selectionModel().selectedRows()})
+        if self.table.selectionModel().selectedRows():
+            self.info_now = None
+        self.sync_now_selection()
         self.refresh_info()
 
     # --- libretro information (gamedb.py, info_panel.py) ------------------------------------------
@@ -1997,6 +2203,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue('online_info', True)
         self.panel.show_message(tr('Descargando la base de datos de libretro…'))
         self.gameinfo.load()
+
+    def db_entry_item(self, it):
+        """(entry, details) for a list item (a game), or None."""
+        db = self.gameinfo.db
+        g = db.by_code(it.code) if db is not None else None
+        return (g, db.details(g)) if g else None
 
     def db_entry(self, row):
         """(entry, details) for a table row, or None."""
@@ -2025,6 +2237,15 @@ class MainWindow(QMainWindow):
                                        e=self.gameinfo.error or '?'))
             return
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        if not rows and self.info_now is not None and self.now_box.isVisible() \
+                and 0 < self.info_now < len(self.base_items) and not self.base_items[self.info_now].is_gap:
+            it = self.base_items[self.info_now]
+            found = self.db_entry_item(it)
+            if found:
+                self.panel.show_game(found[0], found[1], None)
+            else:
+                self.panel.show_message(tr('libretro no tiene ningún juego con el código {code}.', code=it.code))
+            return
         if len(rows) != 1:
             self.panel.show_message(tr('Selecciona un juego para ver su carátula y sus datos.'))
             return

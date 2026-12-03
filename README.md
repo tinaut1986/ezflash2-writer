@@ -57,6 +57,10 @@ firmware can still be used if you have a copy (Settings > Advanced).
   above the list counts them; **Undo** (Ctrl+Z) takes back the last one, **Discard** all of them, and **Save to
   cart** (Ctrl+S) writes them all at once: a snapshot of every block that changes (and the SRAM), then only those
   blocks, each verified, and the list and names read back. A cut save is offered for undoing as any other write.
+  Before saving it says how the cart will end up (added, replaced, removed, moved, renamed, free space), not the
+  steps taken; the steps are under *Show details*. **Compare** shows the cart as it is now under the list, with
+  its own usage bar: each game in the same colour in both lists, and where it goes (or that it goes) in the
+  tooltip; picking a game in one list picks it in the other, and the panel on the right shows it.
 - **Remove a game**: its space becomes a free gap that the next game that fits will use. **Tools > Compact**
   moves the games together so the free space ends up at the end; their saves move with them.
 - **Reorder, rename, replace**: drag a game (or a gap) to where you want it, or Ctrl+Up / Ctrl+Down; whatever

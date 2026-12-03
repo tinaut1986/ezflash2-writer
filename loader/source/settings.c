@@ -1,6 +1,8 @@
-// Settings block at SRAM offset 0x3F000: "EZ2S", version 1, language, theme (0 light, 1 dark; 0xFF = light),
-// checksum of bytes 0-6 at 7.
-// The same layout is written by the app when it installs the loader (ezflash2/own_loader.py).
+// Settings block at SRAM offset 0x3F000: "EZ2S", version, language, flags, checksum of bytes 0-6 at 7.
+// Version 2 (written by this loader): flags bit 0 dark theme, bit 1 list in alphabetical order.
+// Version 1 (the app, when it installs the loader, ezflash2/own_loader.py, and loaders from before the order
+// setting): flags 1 = dark, anything else (0xFF = nothing chosen) light; the list order was not stored, so it
+// is the default, A-Z. Loaders that only know version 1 ignore a version 2 block (English, light, cart order).
 #include "settings.h"
 #include "ezcart.h"
 
@@ -14,20 +16,27 @@ static u8 checksum(const u8 *b) {
     return s;
 }
 
-int settings_load(int *language, int *dark) {
+int settings_load(int *language, int *dark, int *sorted) {
     u8 b[8];
     ez_reg(EZ_SRAM_WINDOW, WINDOW);
     for (int i = 0; i < 8; i++) b[i] = AT[i];
     ez_reg(EZ_SRAM_WINDOW, 0);
-    if (b[0] != 'E' || b[1] != 'Z' || b[2] != '2' || b[3] != 'S' || b[4] != 1 || b[7] != checksum(b)) return 0;
+    if (b[0] != 'E' || b[1] != 'Z' || b[2] != '2' || b[3] != 'S' || (b[4] != 1 && b[4] != 2) || b[7] != checksum(b))
+        return 0;
     *language = b[5];
-    *dark = b[6] == 1;
+    if (b[4] == 1) {
+        *dark = b[6] == 1;
+        *sorted = 1;
+    } else {
+        *dark = b[6] & 1;
+        *sorted = (b[6] & 2) != 0;
+    }
     return 1;
 }
 
-int settings_save(int language, int dark, int save_units_used) {
+int settings_save(int language, int dark, int sorted, int save_units_used) {
     if (save_units_used > SETTINGS_UNIT) return 0;        // the last 4 KiB hold a save
-    u8 b[8] = {'E', 'Z', '2', 'S', 1, (u8)language, (u8)(dark ? 1 : 0), 0};
+    u8 b[8] = {'E', 'Z', '2', 'S', 2, (u8)language, (u8)((dark ? 1 : 0) | (sorted ? 2 : 0)), 0};
     b[7] = checksum(b);
     ez_reg(EZ_SRAM_WINDOW, WINDOW);
     for (int i = 0; i < 8; i++) AT[i] = b[i];

@@ -112,9 +112,13 @@ of the original EZLoader is kept on the PC the first time. The original can stil
   - **Language**: Spanish, English, French, German, Italian or Portuguese. The app gives the menu its own
     language when it installs it.
   - **Theme**: light (readable on a GBA without a backlight) or dark (for backlit screens).
+  - **Order**: A-Z by their menu names (the default), or as they are on the cart.
 
   The settings are kept in the last 4 KiB of the SRAM, which is why saves can use 252 of the 256 KiB. If the
   saves already reach that space, the menu still works but does not keep its settings.
+- At start-up the menu warns when the SRAM looks like random data, as it does once the cart's battery has run
+  out: saves would be lost when the console is switched off. The app gives the same warning when it reads the
+  cart.
 
 ## Install
 

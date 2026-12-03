@@ -48,6 +48,18 @@ TEXTS = {
     'NOT_OPENED': ['No se abre: ', 'Did not open: ', "Ne s'ouvre pas : ", 'Startet nicht: ', 'Non si apre: ',
                    'Não abre: '],
     'NO_CLOCK': ['Sin reloj', 'No clock', "Pas d'horloge", 'Keine Uhr', 'Nessun orologio', 'Sem relógio'],
+    'ORDER': ['Orden', 'Order', 'Ordre', 'Reihenfolge', 'Ordine', 'Ordem'],
+    'ORDER_CART': ['Tarjeta', 'Cart', 'Carte', 'Karte', 'Scheda', 'Cartucho'],
+    'ORDER_AZ': ['A-Z', 'A-Z', 'A-Z', 'A-Z', 'A-Z', 'A-Z'],
+    'BATTERY_TITLE': ['¿Pila agotada?', 'Flat battery?', 'Pile épuisée ?', 'Batterie leer?', 'Batteria scarica?',
+                      'Bateria gasta?'],
+    'BATTERY_1': ['La SRAM parece llena de datos', 'The SRAM looks full of random', 'La SRAM semble pleine de',
+                  'Der SRAM scheint voller', 'La SRAM sembra piena di dati', 'A SRAM parece cheia de dados'],
+    'BATTERY_2': ['al azar: las partidas pueden', 'data: saves may be lost when', 'données aléatoires : les',
+                  'Zufallsdaten: Spielstände', 'casuali: i salvataggi possono', 'aleatórios: os saves podem'],
+    'BATTERY_3': ['perderse al apagar la consola.', 'the console is switched off.', 'sauv. peuvent se perdre.',
+                  'können verloren gehen.', 'perdersi spegnendo la console.', 'perder-se ao desligar.'],
+    'OK_KEY': ['A: continuar', 'A: continue', 'A : continuer', 'A: weiter', 'A: continua', 'A: continuar'],
 }
 
 

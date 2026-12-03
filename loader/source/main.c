@@ -1,5 +1,6 @@
 // EZ-Flash II loader: list, menu, A boots the selected game; SELECT opens the settings (date and time on the
-// cart's clock, rtc.c; language, lang_data.c, kept in the SRAM by settings.c).
+// cart's clock, rtc.c; language, lang_data.c; theme; list order, cart or A-Z; kept in the SRAM by settings.c).
+// At start-up it warns when the SRAM looks like noise (the cart's battery has run out).
 // Works as item 0 of the cart (started by the GBA at power-on) and as any other item of the list.
 // Free gaps (game code FREE, see ezflash2/gaps.py) are kept for the save offsets but not shown.
 // Drawn into a hidden copy of the mode 3 screen (gfx.c) that gfx_present() shows; no stdio, so the whole
@@ -52,9 +53,56 @@ int lang = 1;                           // English until the settings say otherw
 static Item items[MAX_ITEMS];
 static int shown[MAX_ITEMS];            // indexes of the items listed in the menu (games, no gaps)
 static int count, sel, top;
+static int n_items;                     // items in the cart's list, loader included
+static int sorted = 1;                  // 1: the games in alphabetical order of their menu names (a setting)
 static int save_units_used;             // by every item (gaps keep theirs): the settings block is free below 64
 static int has_clock;                   // the cart has a clock that gives a valid date
 static DateTime now;
+
+// --- the games shown, in cart or alphabetical order --------------------------------------------
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+static int name_before(int a, int b) {  // item a's menu name comes before item b's (case ignored; ties: cart order)
+    const char *x = items[a].name, *y = items[b].name;
+    for (; *x && lower(*x) == lower(*y); x++, y++) {}
+    int d = lower(*x) - lower(*y);
+    return d ? d < 0 : a < b;
+}
+
+static void build_shown(void) {
+    count = 0;
+    for (int i = 1; i < n_items; i++)
+        if (strcmp(items[i].code, "FREE") != 0) shown[count++] = i;
+    if (!sorted) return;
+    for (int i = 1; i < count; i++) {   // insertion sort: at most 63 games
+        int v = shown[i], j = i;
+        for (; j > 0 && name_before(v, shown[j - 1]); j--) shown[j] = shown[j - 1];
+        shown[j] = v;
+    }
+}
+
+// --- the cart's battery ------------------------------------------------------------------------------
+// An SRAM whose battery has run out reads as noise: next to no 00 or FF bytes (saves and unused space are
+// full of them) and nearly every byte value. The same rule as the app (ezflash2/saves.py looks_random).
+#define SRAM_BYTES ((vu8 *)0x0E000000)
+
+static int sram_looks_random(void) {
+    static u32 seen[8];                 // one bit per byte value
+    u32 blank = 0;
+    for (int w = 0; w < 4; w++) {       // 4 windows of 64 KiB (the window register counts 4 KiB units)
+        ez_reg(EZ_SRAM_WINDOW, w * 16);
+        for (u32 i = 0; i < 0x10000; i++) {
+            u8 b = SRAM_BYTES[i];
+            blank += b == 0 || b == 0xFF;
+            seen[b >> 5] |= 1u << (b & 31);
+        }
+    }
+    ez_reg(EZ_SRAM_WINDOW, 0);
+    int values = 0;
+    for (int i = 0; i < 8; i++)
+        for (u32 m = seen[i]; m; m &= m - 1) values++;
+    return blank * 50 < 0x40000 && values > 200;
+}
 
 // --- small text helpers (no printf) ----------------------------------------------------------
 static char *put_u(char *p, u32 v) {
@@ -424,7 +472,7 @@ static void lang_screen(void) {
             return;
         }
         if (d & KEY_A) {
-            int kept = settings_save(lang, dark, save_units_used);
+            int kept = settings_save(lang, dark, sorted, save_units_used);
             footer_text(kept ? L(LANG_SAVED) : L(NOT_KEPT), C_ACCENT);
             gfx_present();
             wait_frames(kept ? 45 : 110);
@@ -462,16 +510,30 @@ static void draw_settings_row(int i, int cur) {
         draw_menu_row(0, cur == 0, L(DATETIME), when);
     } else if (i == 1) {
         draw_menu_row(1, cur == 1, L(LANGUAGE), lang_names[lang]);
-    } else {
+    } else if (i == 2) {
         draw_menu_row(2, cur == 2, L(THEME), dark ? L(DARK) : L(LIGHT));
+    } else {
+        draw_menu_row(3, cur == 3, L(ORDER), sorted ? L(ORDER_AZ) : L(ORDER_CART));
     }
 }
+
+#define SETTINGS_ROWS 4
 
 static void draw_settings(int cur) {
     draw_title_bar(L(SETTINGS), 0);
     gfx_bg(0, HEADER_H + 1, SCREEN_W, FOOT_Y - 3 - HEADER_H - 1);
-    for (int i = 0; i < 3; i++) draw_settings_row(i, cur);
+    for (int i = 0; i < SETTINGS_ROWS; i++) draw_settings_row(i, cur);
     footer_text(L(CHOOSE_BACK), C_TEXT);
+}
+
+// the list in the other order, with the same game still selected
+static void toggle_order(void) {
+    int item = count ? shown[sel] : 0;
+    sorted ^= 1;
+    build_shown();
+    for (int i = 0; i < count; i++)
+        if (shown[i] == item) sel = i;
+    top = sel < ROWS ? 0 : sel - ROWS + 1;
 }
 
 static void settings_screen(void) {
@@ -488,10 +550,14 @@ static void settings_screen(void) {
                 clock_screen();
             } else if (cur == 1) {
                 lang_screen();
-            } else {                            // the theme changes straight away and is kept
-                dark ^= 1;
-                apply_theme();
-                if (!settings_save(lang, dark, save_units_used)) {
+            } else {                            // the theme and the order change straight away and are kept
+                if (cur == 2) {
+                    dark ^= 1;
+                    apply_theme();
+                } else {
+                    toggle_order();
+                }
+                if (!settings_save(lang, dark, sorted, save_units_used)) {
                     draw_settings(cur);
                     footer_text(L(NOT_KEPT), C_ACCENT);
                     gfx_present();
@@ -507,12 +573,35 @@ static void settings_screen(void) {
             int first = has_clock ? 0 : 1;      // no clock: the date row cannot be chosen
             int old = cur;
             cur += n;
-            if (cur > 2) cur = first;
-            if (cur < first) cur = 2;
+            if (cur > SETTINGS_ROWS - 1) cur = first;
+            if (cur < first) cur = SETTINGS_ROWS - 1;
             draw_settings_row(old, cur);        // like the game list: only the two rows that change
             draw_settings_row(cur, cur);
             gfx_present();
         }
+    }
+}
+
+// --- the flat battery notice, once at start-up ---------------------------------------------------------
+static void battery_notice(void) {
+    draw_title_bar("EZ-Flash II", 0);
+    gfx_bg(0, HEADER_H + 1, SCREEN_W, FOOT_Y - 3 - HEADER_H - 1);
+    int x = BOX_X + 4, y = 36, w = SCREEN_W - 2 * x, h = 94;
+    gfx_round(x, y, w, h, C_ACCENT);
+    gfx_bg(x + 2, y + 2, w - 4, h - 4);
+    gfx_tint(x + 2, y + 2, w - 4, h - 4, C_ACCENT, 2);
+    const char *t = L(BATTERY_TITLE);
+    gfx_text(&font_title, (SCREEN_W - gfx_text_w(&font_title, t)) / 2, y + 10, t, C_TITLE, x + w - 4);
+    const char *lines[3] = {L(BATTERY_1), L(BATTERY_2), L(BATTERY_3)};
+    for (int i = 0; i < 3; i++)
+        gfx_text(&font_body, (SCREEN_W - gfx_text_w(&font_body, lines[i])) / 2, y + 38 + i * 16, lines[i], C_TEXT,
+                 x + w - 4);
+    footer_text(L(OK_KEY), C_TEXT);
+    gfx_present();
+    for (;;) {
+        VBlankIntrWait();
+        scanKeys();
+        if (keysDown() & (KEY_A | KEY_B | KEY_START)) return;
     }
 }
 
@@ -521,19 +610,18 @@ int main(void) {
     irqEnable(IRQ_VBLANK);
     ez_show_cart_start();   // no-op in an emulator; on the cart, shows the list even if we were launched as an item
     gfx_init();
-    int stored, stored_dark;
-    if (settings_load(&stored, &stored_dark)) {
+    int stored, stored_dark, stored_sorted;
+    if (settings_load(&stored, &stored_dark, &stored_sorted)) {
         if (stored >= 0 && stored < LANG_COUNT) lang = stored;
         dark = stored_dark;
+        sorted = stored_sorted;
     }
     apply_theme();
     has_clock = rtc_read(&now);
-    int n = list_read(CART, CART_BYTES, items, MAX_ITEMS);
-    for (int i = 1; i < n; i++) {
-        save_units_used += items[i].save_units & 0xFF;
-        if (strcmp(items[i].code, "FREE") != 0)
-            shown[count++] = i;
-    }
+    n_items = list_read(CART, CART_BYTES, items, MAX_ITEMS);
+    for (int i = 1; i < n_items; i++) save_units_used += items[i].save_units & 0xFF;
+    build_shown();
+    int flat = sram_looks_random();
     draw_all();
     gfx_fade_in();
     // The A press that started us (from another loader) may still be held: wait until every key is released,
@@ -542,6 +630,11 @@ int main(void) {
         VBlankIntrWait();
         scanKeys();
     } while (keysHeld());
+    if (flat) {
+        battery_notice();
+        draw_all();
+        gfx_present();
+    }
     setRepeat(14, 4);
     for (int frame = 0;; frame++) {
         VBlankIntrWait();

@@ -27,6 +27,14 @@ enum {
     T_DARK,
     T_NOT_OPENED,
     T_NO_CLOCK,
+    T_ORDER,
+    T_ORDER_CART,
+    T_ORDER_AZ,
+    T_BATTERY_TITLE,
+    T_BATTERY_1,
+    T_BATTERY_2,
+    T_BATTERY_3,
+    T_OK_KEY,
     T_COUNT
 };
 

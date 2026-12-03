@@ -95,11 +95,7 @@ def rewrite_block(cart, block, new, expect_old=None):
         raise FlashError(tr('El bloque {block} no tiene el contenido esperado; no se toca.', block=f'0x{block:X}'))
     if old == new:
         return 0
-    f.write_mode()
-    f.erase_block(block)
-    f.read_mode()
-    if cart.read(off, ERASE) != b'\xff' * ERASE:
-        raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo.', block=f'0x{block:X}'))
+    erase_verified(cart, f, block)
     f.write_mode()
     for o in range(0, ERASE, CHUNK):
         part = new[o:o + CHUNK]
@@ -110,6 +106,28 @@ def rewrite_block(cart, block, new, expect_old=None):
         raise FlashError(tr('El bloque {block} no coincide tras regrabarlo. Restaura desde la copia de seguridad.',
                              block=f'0x{block:X}'))
     return 1
+
+
+ERASE_TRIES = 3
+
+
+def erase_verified(cart, f, block, tries=ERASE_TRIES):
+    """Erase a block and check that all of it reads FF. The chip says an erase is over once the first word
+    reads FFFF; on a rare failure (seen on a real cart) part of the block is not erased: the erase is sent
+    again, as the flash datasheets advise, up to `tries` times. Leaves the flash in read mode. Returns how
+    many erases it took."""
+    off = block * ERASE
+    for n in range(tries):
+        f.write_mode()
+        f.erase_block(block)
+        f.read_mode()
+        got = cart.read(off, ERASE)
+        if got == b'\xff' * ERASE:
+            return n + 1
+    bad = [i for i, x in enumerate(got) if x != 0xFF]
+    raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo {n} veces ({bad} bytes sin borrar, el '
+                        'primero en {first}).', block=f'0x{block:X}', n=tries, bad=len(bad),
+                        first=f'0x{off + bad[0]:07X}'))
 
 
 def check_bits_only(old, new):

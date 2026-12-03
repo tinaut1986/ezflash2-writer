@@ -10,7 +10,6 @@
   "El enlace en la lista no se ha verificado.": "The link in the list could not be verified.",
   "Preparando el hueco": "Preparing the free space",
   "Borrando": "Erasing",
-  "El bloque {block} no ha quedado vacío tras borrarlo.": "Block {block} is not empty after erasing it.",
   "Grabando": "Writing",
   "({n} bloques de 64 bytes en {z} zona(s): {shown}{more})": "({n} 64-byte blocks in {z} area(s): {shown}{more})",
   " y {n} zonas más": " and {n} more areas",
@@ -577,5 +576,6 @@
   "Partidas": "Saves",
   "Espacio para partidas en la SRAM de la tarjeta (252 KB)": "Space for saves in the cart's SRAM (252 KB)",
   "Juegos": "Games",
-  "Espacio para juegos en la tarjeta (32 MB)": "Space for games on the cart (32 MB)"
+  "Espacio para juegos en la tarjeta (32 MB)": "Space for games on the cart (32 MB)",
+  "El bloque {block} no ha quedado vacío tras borrarlo {n} veces ({bad} bytes sin borrar, el primero en {first}).": "Block {block} is not empty after erasing it {n} times ({bad} bytes not erased, the first at {first})."
 }

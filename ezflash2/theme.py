@@ -93,6 +93,7 @@ QFrame#card {{ background: {t['card']}; border: 1px solid {t['border']}; border-
 QLabel#title {{ font-size: 13pt; font-weight: 600; }}
 QLabel#muted {{ color: {t['muted']}; }}
 QLabel#section {{ color: {t['muted']}; font-weight: 600; }}
+QLabel#caption {{ color: {t['muted']}; font-size: 8pt; }}
 QPushButton {{ padding: 6px 14px; border-radius: 6px; background: {t['button']}; border: 1px solid {t['button_border']};
               color: {t['text']}; }}
 QPushButton:hover {{ background: {t['button_hover']}; border-color: {t['button_hover_border']}; }}

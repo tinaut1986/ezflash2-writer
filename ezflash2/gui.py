@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from . import __version__, contacts, firmware, usbdev
 from .i18n import tr
 from . import edit
-from .addgame import AddGameError
+from .addgame import SRAM_UNITS, AddGameError
 from .backup import BackupError, backup, export_items
 from .flash import FlashError
 from . import settings_dialog
@@ -88,8 +88,10 @@ class UsageBar(QWidget):
     FADED = 0.35             # opacity of the parts that are not selected, while something is selected
     part_clicked = Signal(int)      # list index, or -1 for the free space at the end
 
-    def __init__(self, total):
+    def __init__(self, total, height=None):
         super().__init__()
+        if height:
+            self.HEIGHT = height
         self.total = total
         self.parts = []          # (name, size, color)
         self.selected = set()
@@ -153,14 +155,14 @@ class UsageBar(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         for k, (x, pw, _, _, _) in enumerate(rects):
-            if k in self.selected:
+            if k in self.selected and pw > 0:
                 r = QRectF(x + 0.5, y - self.PAD + 1.5, max(pw - self.GAP, 2), self.HEIGHT + 2 * self.PAD - 3)
                 p.drawRoundedRect(r, 3, 3)
         p.end()
 
     def _index_at(self, x):
         for k, (rx, pw, _, _, _) in enumerate(self._rects()):
-            if rx <= x < rx + pw:
+            if pw > 0 and rx <= x < rx + pw:
                 return k
         return -1
 
@@ -172,7 +174,7 @@ class UsageBar(QWidget):
         x = e.position().x()
         self.setCursor(Qt.PointingHandCursor if self._index_at(x) >= 0 else Qt.ArrowCursor)
         for rx, pw, name, size, color in self._rects():
-            if rx <= x < rx + pw:
+            if pw > 0 and rx <= x < rx + pw:
                 label = tr('Hueco libre') if color is None else name
                 QToolTip.showText(e.globalPosition().toPoint(),
                                   f'{label}\n{human(size)} · {size * 100 / self.total:.1f} %', self)
@@ -852,8 +854,11 @@ class MainWindow(QMainWindow):
         for b in (self.scan_btn, self.tools_btn, self.add_btn):
             head.addWidget(b)
         cl.addLayout(head)
+        # the games' space (32 MB) and, to its right and smaller, the saves' own space (the SRAM)
         self.usage = UsageBar(CART_BYTES)
-        cl.addWidget(self.usage)
+        self.save_usage = UsageBar(SRAM_UNITS * saves.UNIT)
+        cl.addLayout(self.bars_row(self.usage, self.save_usage))
+        self.save_usage.part_clicked.connect(lambda k: self.select_from_bar(k) if k >= 0 else None)
         # pending changes: what is waiting to be written, and the buttons that write or drop it
         self.pending_row = QWidget()
         pend = QHBoxLayout(self.pending_row)
@@ -966,7 +971,9 @@ class MainWindow(QMainWindow):
         nb.setContentsMargins(0, 6, 0, 0)
         self.now_label = QLabel(tr('Ahora en la tarjeta'), objectName='section')
         nb.addWidget(self.now_label)
-        nb.addWidget(self.now_usage)
+        self.now_save_usage = UsageBar(SRAM_UNITS * saves.UNIT)
+        nb.addLayout(self.bars_row(self.now_usage, self.now_save_usage))
+        self.now_save_usage.part_clicked.connect(lambda k: self.now_table.selectRow(k) if k >= 0 else None)
         nb.addWidget(self.now_table, 1)
         lists = QWidget()
         ll = QVBoxLayout(lists)
@@ -1014,12 +1021,32 @@ class MainWindow(QMainWindow):
         self.menuBar().addAction(about)
         self.update_buttons()
 
+    @staticmethod
+    def bars_row(games, saves_bar):
+        """The games' bar and, to its right and a quarter as wide, the saves' bar, each with a small label."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(16)
+        for bar, text, tip, stretch in (
+                (games, tr('Juegos'), tr('Espacio para juegos en la tarjeta (32 MB)'), 4),
+                (saves_bar, tr('Partidas'), tr('Espacio para partidas en la SRAM de la tarjeta (252 KB)'), 1)):
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(0)
+            label = QLabel(text, objectName='caption')
+            label.setToolTip(tip)
+            col.addWidget(label)
+            col.addWidget(bar)
+            row.addLayout(col, stretch)
+        return row
+
     def apply_theme(self):
         """Apply the theme from the settings now (after Ajustes, or when the system changes mode)."""
         theme.apply(QApplication.instance(), settings_dialog.get(self.settings, 'theme'),
                     settings_dialog.get(self.settings, 'accent'))
         self.fill_table()               # the colour dots are drawn per theme
         self.usage.update()
+        self.save_usage.update()
         self.show_state(self.state) if self.state else None
 
     def set_progress_visible(self, on):
@@ -1362,15 +1389,8 @@ class MainWindow(QMainWindow):
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
             else:
-                used = sum(it.size for k, it in enumerate(self.items) if k == 0 or not it.is_gap)
-                in_gaps = sum(it.size for k, it in enumerate(self.items) if k > 0 and it.is_gap)
                 self.cart_title.setText('EZ-Flash II · 256 Mbit')
-                detail = tr('{n} elementos · {used} usados de {total} · {free} libres',
-                            n=len(self.items), used=human(used), total=human(CART_BYTES),
-                            free=human(CART_BYTES - used))
-                if in_gaps:
-                    detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
-                self.cart_detail.setText(detail)
+                self.update_detail()
                 if any(it.save_units for it in self.items[1:]):
                     QTimer.singleShot(0, lambda sig=self.cart_sig: self.read_saves(sig))
             self.show_battery_warning()
@@ -1546,6 +1566,7 @@ class MainWindow(QMainWindow):
                 self.table.setItem(0, c, cell)
             self.table.item(0, 0).setIcon(self.swatch(item_color(1)))
             self.usage.set_parts([(o['title'], o['size'], item_color(1))])
+            self.save_usage.set_parts([])
             self.show_selection_in_bar()
             self.update_placeholder()
             self.table.fit_columns()
@@ -1593,6 +1614,8 @@ class MainWindow(QMainWindow):
             name = tr('(cargador)') + ' EZLoader' if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else it.title)
             parts.append((name, it.size, None if r > 0 and it.is_gap else item_color(r)))
         self.usage.set_parts(parts)
+        self.save_usage.set_parts(self.save_parts(self.items, self.names,
+                                                  [item_color(r) for r in range(len(self.items))]))
         self.show_selection_in_bar()
         self.update_placeholder()
         self.table.fit_columns()
@@ -1624,6 +1647,7 @@ class MainWindow(QMainWindow):
                 self.items.append(Item(off, e.size, e.title, e.code, k == len(d.entries) - 1, ok, e.units))
                 self.names.append(e.name)
         self.fill_table()
+        self.update_detail()
         if select is not None and 0 <= select < len(self.items):
             self.select_from_bar(select)
         n = d.pending() if d else 0
@@ -1713,7 +1737,9 @@ class MainWindow(QMainWindow):
             parts.append((tr('(cargador)') + ' EZLoader' if r == 0 else name, it.size, color))
         t.blockSignals(False)
         self.now_usage.set_parts(parts)
+        self.now_save_usage.set_parts(self.save_parts(items, names, [c for _, _, c in parts]))
         self.now_usage.set_selected({i.row() for i in t.selectionModel().selectedRows()})
+        self.now_save_usage.set_selected(self.now_usage.selected)
         t.fit_columns()
 
     def now_selected(self):
@@ -1721,6 +1747,7 @@ class MainWindow(QMainWindow):
         shows it); a game that goes has no row above, so the panel shows it by itself."""
         rows = [i.row() for i in self.now_table.selectionModel().selectedRows()]
         self.now_usage.set_selected(set(rows))
+        self.now_save_usage.set_selected(set(rows))
         if len(rows) != 1:
             return
         r = rows[0]
@@ -1735,6 +1762,7 @@ class MainWindow(QMainWindow):
             self.table.clearSelection()
             self.table.blockSignals(False)
             self.usage.set_selected(set())
+            self.save_usage.set_selected(set())
             self.update_buttons()
             self.refresh_info()
 
@@ -1753,6 +1781,36 @@ class MainWindow(QMainWindow):
             self.now_table.scrollToItem(self.now_table.item(src, 0))
         self.now_table.blockSignals(False)
         self.now_usage.set_selected(set() if src is None else {src})
+        self.now_save_usage.set_selected(self.now_usage.selected)
+
+    @staticmethod
+    def save_parts(items, names, colors):
+        """Parts for a saves bar: one per row of the list (empty for rows with no save), in SRAM order."""
+        out = []
+        for r, it in enumerate(items):
+            n = 0 if r == 0 else it.save_units * saves.UNIT
+            name = names[r - 1] if 0 < r <= len(names) else it.title
+            out.append((name, n, None if r > 0 and it.is_gap else colors[r]))
+        return out
+
+    def update_detail(self):
+        """The line under the cart's name: space and save space of the list shown (pending changes included)."""
+        if self.original or not self.items:
+            return
+        used = sum(it.size for k, it in enumerate(self.items) if k == 0 or not it.is_gap)
+        in_gaps = sum(it.size for k, it in enumerate(self.items) if k > 0 and it.is_gap)
+        detail = tr('{n} elementos · {used} usados de {total} · {free} libres',
+                    n=len(self.items), used=human(used), total=human(CART_BYTES), free=human(CART_BYTES - used))
+        if in_gaps:
+            detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
+        units = sum(it.save_units for it in self.items[1:] if not it.is_gap)
+        held = sum(it.save_units for it in self.items[1:] if it.is_gap)
+        detail += ' · ' + tr('partidas: {used} KB de {total} KB', used=units * 4, total=SRAM_UNITS * 4)
+        if held:
+            detail += ' ' + tr('({kb} KB en huecos)', kb=held * 4)
+        if self.draft is not None and self.draft.pending():
+            detail += ' · ' + tr('al guardar')
+        self.cart_detail.setText(detail)
 
     def entry(self, r):
         """The draft entry shown in row r (None for the loader or without a draft)."""
@@ -2193,6 +2251,7 @@ class MainWindow(QMainWindow):
 
     def show_selection_in_bar(self):
         self.usage.set_selected({i.row() for i in self.table.selectionModel().selectedRows()})
+        self.save_usage.set_selected(self.usage.selected)
         if self.table.selectionModel().selectedRows():
             self.info_now = None
         self.sync_now_selection()

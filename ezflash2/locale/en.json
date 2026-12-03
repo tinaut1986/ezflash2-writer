@@ -351,7 +351,6 @@
   "no cabe (quedan {free})": "does not fit ({free} left)",
   "{name}: es un parche; añade la ROM y elige el parche en su fila.": "{name}: it is a patch; add the ROM and pick the patch in its row.",
   "Aplicar un parche IPS, UPS o BPS a esta ROM": "Apply an IPS, UPS or BPS patch to this ROM",
-  "no cabe su partida": "its save does not fit",
   "Los parches IPS no dicen para qué ROM son: comprueba que es la versión correcta del juego.": "IPS patches do not say which ROM they are for: check it is the right version of the game.",
   "Parche": "Patch",
   "Juego": "Game",
@@ -570,5 +569,13 @@
   "Al guardar se quita": "Removed when saving",
   ", vacía": ", empty",
   ", con datos": ", has data",
-  ", al azar": ", random"
+  ", al azar": ", random",
+  "no cabe su partida: necesita {need} KB, quedan {free} KB": "its save does not fit: needs {need} KB, {free} KB left",
+  "partidas: {used} KB de {total} KB": "saves: {used} KB of {total} KB",
+  "({kb} KB en huecos)": "({kb} KB in gaps)",
+  "al guardar": "after saving",
+  "Partidas": "Saves",
+  "Espacio para partidas en la SRAM de la tarjeta (252 KB)": "Space for saves in the cart's SRAM (252 KB)",
+  "Juegos": "Games",
+  "Espacio para juegos en la tarjeta (32 MB)": "Space for games on the cart (32 MB)"
 }

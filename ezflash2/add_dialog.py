@@ -80,10 +80,9 @@ def plan_places(items, games):
         if end_free < size:
             out.append((tr('no cabe (quedan {free})', free=human(max(end_free, 0))), False))
             continue
-        try:
-            addgame.check_save_space(used, units)
-        except AddGameError:
-            out.append((tr('no cabe su partida'), False))
+        if used + units > addgame.SRAM_UNITS:
+            out.append((tr('no cabe su partida: necesita {need} KB, quedan {free} KB',
+                           need=units * 4, free=max(0, addgame.SRAM_UNITS - used) * 4), False))
             continue
         end_free -= size
         used += units

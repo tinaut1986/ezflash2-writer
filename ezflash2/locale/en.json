@@ -12,8 +12,6 @@
   "Borrando": "Erasing",
   "El bloque {block} no ha quedado vacío tras borrarlo.": "Block {block} is not empty after erasing it.",
   "Grabando": "Writing",
-  "El juego grabado no coincide al leerlo. La lista no se ha tocado.": "The written game does not match when read back. The list was not touched.",
-  "Verificando": "Verifying",
   "({n} bloques de 64 bytes en {z} zona(s): {shown}{more})": "({n} 64-byte blocks in {z} area(s): {shown}{more})",
   " y {n} zonas más": " and {n} more areas",
   "Cancelado.": "Cancelled.",
@@ -501,5 +499,8 @@
   "Una escritura en la tarjeta no terminó: {label} ({when}). La tarjeta puede haber quedado a medias.": "A write to the cart did not finish: {label} ({when}). The cart may be half written.",
   "Escritura sin terminar deshecha ({label}): {n} bloque(s) regrabados.": "Unfinished write undone ({label}): {n} block(s) rewritten.",
   "Tarjeta recuperada": "Cart recovered",
-  "La tarjeta vuelve a estar como antes de: {label}.": "The cart is back as it was before: {label}."
+  "La tarjeta vuelve a estar como antes de: {label}.": "The cart is back as it was before: {label}.",
+  "El bloque {block} no ha quedado vacío tras borrarlo. La lista no se ha tocado.": "Block {block} is not empty after erasing it. The list has not been touched.",
+  "El juego grabado no coincide al leerlo (en {addr}). La lista no se ha tocado.": "The written game does not match when read back (at {addr}). The list has not been touched.",
+  "Grabando y verificando": "Writing and verifying"
 }

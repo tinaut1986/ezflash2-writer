@@ -229,30 +229,32 @@ def append(cart, game, items, progress=None):
         old = cart.read(base, ERASE)
         keep = p.start - base
         rewrite_block(cart, p.head_block, old[:keep] + b'\xff' * (ERASE - keep), expect_old=old)
-    f.write_mode()
+    # Each erase and each 32 KiB piece is checked right away: a cart pulled out (or a contact lost) half way
+    # is noticed at once, not after the whole game has been sent to nowhere (seen on hardware 2026-12-03).
     for blk in p.erase_blocks:
+        f.write_mode()
         f.erase_block(blk)
+        f.read_mode()
+        if cart.read(blk * ERASE, ERASE) != b'\xff' * ERASE:
+            raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo. La lista no se ha tocado.',
+                                block=f'0x{blk:X}'))
         done += ERASE
         if progress:
             progress(done, total, tr('Borrando'))
-    f.read_mode()
-    for blk in p.erase_blocks:
-        if cart.read(blk * ERASE, ERASE) != b'\xff' * ERASE:
-            raise FlashError(tr('El bloque {block} no ha quedado vacío tras borrarlo.', block=f'0x{blk:X}'))
-    f.write_mode()
     for o in range(0, p.size, 0x8000):
-        f.program(p.start + o, image[o:o + 0x8000])
-        done += 0x8000
+        piece = image[o:o + 0x8000]
+        f.write_mode()
+        f.program(p.start + o, piece)
+        done += len(piece)
         if progress:
             progress(done, total, tr('Grabando'))
-    f.read_mode()
-    for o in range(0, p.size, MIB):
-        n = min(MIB, p.size - o)
-        if cart.read(p.start + o, n) != image[o:o + n]:
-            raise FlashError(tr('El juego grabado no coincide al leerlo. La lista no se ha tocado.'))
-        done += n
+        f.read_mode()
+        if cart.read(p.start + o, len(piece)) != piece:
+            raise FlashError(tr('El juego grabado no coincide al leerlo (en {addr}). La lista no se ha tocado.',
+                                addr=f'0x{p.start + o:07X}'))
+        done += len(piece)
         if progress:
-            progress(done, total, tr('Verificando'))
+            progress(done, total, tr('Grabando y verificando'))
     _program_bits(f, cart, p.name_off, p.name_record)
     if p.pw_off is not None:
         _program_bits(f, cart, p.pw_off, b'\0' * 8)    # no password

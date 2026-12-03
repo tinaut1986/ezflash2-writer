@@ -111,6 +111,26 @@ def test_append_builds_the_list(full_cart, loader):
     assert c.sram[16 * 0x1000:] == (bytes(range(256)) * 1024)[16 * 0x1000:]
 
 
+def test_a_cart_pulled_out_while_adding_is_noticed_at_once(full_cart, monkeypatch):
+    """After two 32 KiB pieces the cart is gone: writes go nowhere and reads give FF. The append stops at the
+    next piece (not after the whole game), and the list is left as it was."""
+    from cartsim import NorFlasher
+    c = full_cart
+    before = c.items()
+    pieces = []
+    real = NorFlasher.program
+
+    def program(self, off, data):
+        pieces.append(off)
+        if len(pieces) <= 2:
+            real(self, off, data)
+    monkeypatch.setattr(NorFlasher, 'program', program)
+    with pytest.raises(addgame.FlashError):
+        addgame.append(c, addgame.prepare(rom('DELTA', 'DDDE', 300 * 1024, 'SRAM'), 'Delta'), before)
+    assert len(pieces) == 3
+    assert [(it.offset, it.title) for it in c.items()] == [(it.offset, it.title) for it in before]
+
+
 def test_append_refuses_when_it_does_not_fit(full_cart):
     c = full_cart
     it = c.items()

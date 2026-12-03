@@ -1,5 +1,6 @@
 """Offline test of the save export/import helpers (ezflash2/saves.py). Run: python tests/test_saves.py"""
 import pathlib
+import random
 import sys
 from types import SimpleNamespace as It
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -31,4 +32,17 @@ for data, size in ((b'\x02' * 0x8001, 0x8000), (b'', 0x8000), (b'\x02', 0)):
         raise AssertionError('accepted', len(data), size)
     except saves.SaveFileError:
         pass
+# save state and battery check: noise reads as random, blank as empty
+noise = random.Random(1).randbytes(0x40000)
+sram = bytearray(b'\xff' * 0x40000)
+sram[0:0x800] = b'\x00' * 0x400 + bytes(range(256)) * 4          # game 1: a real-looking save
+sram[24 * 0x1000:56 * 0x1000] = noise[:0x20000]                    # game 3: noise
+assert saves.save_state(sram, items, 1) == 'data'
+assert saves.save_state(sram, items, 3) == 'random'
+assert saves.save_state(sram, items, 4) == 'none'
+assert saves.save_state(b'\x00' * 0x40000, items, 1) == 'empty'
+assert saves.save_state(b'\x00' * 0x1000, items, 3) == 'none'     # beyond a short read
+assert not saves.battery_flat(bytes(sram))
+assert saves.battery_flat(noise)
+assert not saves.battery_flat(b'\xff' * 0x40000)
 print('all ok')

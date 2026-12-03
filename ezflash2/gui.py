@@ -325,6 +325,16 @@ class Worker(QObject):
             items = c.items()
             return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig}
 
+    def job_saves(self, sig):
+        """The whole SRAM, for the list's save column and the battery check; only shown, never written back.
+        A separate job after the list: the list takes a tenth of a second, the SRAM about 3 s."""
+        from .cart import header_sig
+        with EZCart() as c:
+            if header_sig(c.w) != sig:
+                return {'sram': None, 'sig': None}      # another cart went in meanwhile: its own list comes next
+            S = c.SRAM_BYTES
+            return {'sram': c.read_sram(lambda n: self._prog(n, S, tr('Leyendo las partidas'))), 'sig': sig}
+
     def job_contacts(self, _):
         return contacts.test()
 
@@ -739,6 +749,8 @@ class MainWindow(QMainWindow):
         self.state = None
         self.items = []
         self.names = []
+        self.sram = None                # SRAM read with the list, for the save column
+        self.save_states = {}           # row -> saves.save_state
         self.original = None            # header info of an original (retail) cart in the writer
         self.cart_sig = None            # what the list belongs to (cart.header_sig), for the slot poll
         self.clock_dlg = None           # the "Reloj de la tarjeta" window while it is open
@@ -810,8 +822,15 @@ class MainWindow(QMainWindow):
         cv = QVBoxLayout()
         self.cart_title = QLabel(tr('Tarjeta'), objectName='title')
         self.cart_detail = QLabel(tr('Sin leer'), objectName='muted')
+        # shown when the SRAM read with the list looks like noise (cart battery run out)
+        self.battery_warn = QLabel(tr('La SRAM parece llena de datos al azar: es probable que la pila de la tarjeta '
+                                      'esté agotada y que las partidas se pierdan al sacarla del grabador o de la '
+                                      'consola.'))
+        self.battery_warn.setWordWrap(True)
+        self.battery_warn.hide()
         cv.addWidget(self.cart_title)
         cv.addWidget(self.cart_detail)
+        cv.addWidget(self.battery_warn)
         head.addLayout(cv, 1)
         # the everyday actions; the occasional ones go in the Herramientas menu
         self.scan_btn = QPushButton(tr('Leer tarjeta'), clicked=self.scan)
@@ -855,11 +874,11 @@ class MainWindow(QMainWindow):
             sel.addWidget(b)
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
         cl.addWidget(sel_row)
-        self.table = ListTable(0, 6)
+        self.table = ListTable(0, 7)
         self.table.setTextElideMode(Qt.ElideRight)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
-                                              tr('Posición'), tr('Cabecera')])
+                                              tr('Posición'), tr('Cabecera'), tr('Partida')])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.verticalHeader().hide()
@@ -1032,6 +1051,9 @@ class MainWindow(QMainWindow):
             self.append_log(tr('Estado del grabador: {state}.', state=title))
             if st != 'warm':
                 self.items = []
+                self.sram = None
+                self.save_states = {}
+                self.show_battery_warning()
                 self.original = None
                 self.fill_table()
                 self.cart_detail.setText(tr('Sin leer'))
@@ -1145,6 +1167,7 @@ class MainWindow(QMainWindow):
             self.pending_sig = None
             self.items = result['items']
             self.names = result.get('names', [])
+            self.sram, self.save_states = None, {}      # filled by the 'saves' job that follows
             self.original = result.get('original')
             self.fill_table()
             if self.original:
@@ -1168,8 +1191,13 @@ class MainWindow(QMainWindow):
                 if in_gaps:
                     detail += ' ' + tr('({gaps} en huecos)', gaps=human(in_gaps))
                 self.cart_detail.setText(detail)
+                if any(it.save_units for it in self.items[1:]):
+                    QTimer.singleShot(0, lambda sig=self.cart_sig: self.read_saves(sig))
+            self.show_battery_warning()
             if not self.original:
                 self.append_log(tr('Tarjeta leída: {n} elementos.', n=len(self.items)))
+        elif job == 'saves':
+            self.saves_read(result)
         elif job == 'contacts':
             msg = contacts.describe(result)
             self.append_log(msg)
@@ -1322,7 +1350,7 @@ class MainWindow(QMainWindow):
             self.table.setRowCount(1)
             found = self.db_entry(0)
             full = found[0]['name'] if found else o['title']
-            for c, text in enumerate([o['title'], full, o['code'], human(o['size']), '0x0000000', tr('OK')]):
+            for c, text in enumerate([o['title'], full, o['code'], human(o['size']), '0x0000000', tr('OK'), '']):
                 cell = QTableWidgetItem(text)
                 if c >= 2:
                     cell.setTextAlignment(Qt.AlignCenter)
@@ -1338,11 +1366,12 @@ class MainWindow(QMainWindow):
             gap = r > 0 and it.is_gap
             menu = tr('(cargador)') if r == 0 else (self.names[r - 1] if r - 1 < len(self.names) else '')
             if gap:
-                cells = [tr('(hueco libre)'), '', '', human(it.size), f'0x{it.offset:07X}', tr('Libre')]
+                cells = [tr('(hueco libre)'), '', '', human(it.size), f'0x{it.offset:07X}', tr('Libre'), '']
             else:
                 found = self.db_entry(r) if r > 0 else None
                 cells = [menu, found[0]['name'] if found else (it.title or tr('(sin título)')), it.code,
-                         human(it.size), f'0x{it.offset:07X}', tr('OK') if it.header_ok else tr('Dañada')]
+                         human(it.size), f'0x{it.offset:07X}', tr('OK') if it.header_ok else tr('Dañada'),
+                         self.save_cell(r)]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if c in (0, 1) and text:
@@ -1351,6 +1380,9 @@ class MainWindow(QMainWindow):
                     cell.setTextAlignment(Qt.AlignCenter)
                 if c == 5 and not it.header_ok and not gap:
                     cell.setForeground(QColor(theme.c('error')))
+                if c == 6 and not gap and self.save_states.get(r) == 'random':
+                    cell.setForeground(QColor(theme.c('error')))
+                    cell.setToolTip(tr('La partida parece datos al azar: puede que se haya perdido.'))
                 if gap:
                     cell.setForeground(QColor(theme.c('track_text')))
                 self.table.setItem(r, c, cell)
@@ -1364,6 +1396,39 @@ class MainWindow(QMainWindow):
         self.show_selection_in_bar()
         self.update_placeholder()
         self.table.fit_columns()
+
+    def read_saves(self, sig):
+        if self.state == 'warm' and self.idle() and sig == self.cart_sig and self.items:
+            self.start('saves', sig, progress=True, auto=True)
+
+    def saves_read(self, result):
+        if result['sig'] is None or result['sig'] != self.cart_sig or not self.items:
+            return
+        self.sram = result['sram']
+        self.save_states = {r: saves.save_state(self.sram, self.items, r) for r in range(1, len(self.items))}
+        self.fill_table()
+        self.show_battery_warning()
+
+    def show_battery_warning(self):
+        flat = self.sram is not None and saves.battery_flat(self.sram)
+        self.battery_warn.setStyleSheet(f'color: {theme.c("error")};')
+        if flat and self.battery_warn.isHidden():
+            self.append_log(self.battery_warn.text())
+        self.battery_warn.setVisible(flat)
+
+    def save_cell(self, r):
+        it = self.items[r]
+        if r == 0 or not it.save_units:
+            return ''
+        size = human(it.save_units * saves.UNIT)
+        st = self.save_states.get(r)
+        if st == 'empty':
+            return tr('{size}, vacía', size=size)
+        if st == 'data':
+            return tr('{size}, con datos', size=size)
+        if st == 'random':
+            return tr('{size}, al azar', size=size)
+        return size
 
     def update_placeholder(self):
         if self.state != 'warm':

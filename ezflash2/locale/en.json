@@ -32,7 +32,6 @@
   "No llega nada coherente de la tarjeta (todas las líneas fallan al azar): falla la alimentación o el control (pines 1-5 o 30-32), o la tarjeta no está bien metida. Recolócala hasta el fondo.": "Nothing coherent comes from the cart (every line fails at random): power or control is failing (pins 1-5 or 30-32), or the cart is not fully inserted. Push it all the way in.",
   "Falso contacto en: {lines}. Recoloca la tarjeta o limpia esos pines (el pin 1 es el del extremo con la muesca de alimentación).": "Bad contact on: {lines}. Reseat the cart or clean those pins (pin 1 is at the end with the power notch).",
   "La tarjeta no responde a la detección aunque la cabecera parezca bien: recolócala.": "The cart does not answer detection although the header looks fine: reseat it.",
-  "No hay ningún juego que quitar.": "There is no game to remove.",
   "La tabla de nombres tiene {n} nombres y la lista {m} juegos.": "The name table has {n} names and the list has {m} games.",
   "El bloque {block} no se lee igual dos veces; no se hace nada.": "Block {block} does not read the same twice; nothing is done.",
   "Restaurando": "Restoring",

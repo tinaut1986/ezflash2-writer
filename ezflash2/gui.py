@@ -15,7 +15,7 @@ import usb.core
 import usb.util
 
 from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QEvent, QRectF
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
                            QPalette, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
@@ -188,6 +188,20 @@ class ListTable(QTableWidget):
     """The cart's list. Its own surface and border (theme.py) set it apart from the card, and when it is empty
     it says why, instead of being a blank area under its header."""
     placeholder = ''
+    rename_requested = Signal()
+
+    def event(self, e):
+        # an item view takes F2 for itself (cell editing, off here) before window shortcuts see it: F2 renames
+        if e.type() == QEvent.ShortcutOverride and e.key() == Qt.Key_F2 and not e.modifiers():
+            e.accept()
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_F2 and not e.modifiers():
+            self.rename_requested.emit()
+            return
+        super().keyPressEvent(e)
 
     def set_placeholder(self, text):
         self.placeholder = text
@@ -975,6 +989,9 @@ class MainWindow(QMainWindow):
         change = QMenu(self)
         self.rename_act = change.addAction(tr('Renombrar…'), self.rename_selected)
         self.rename_act.setToolTip(tr('Cambia el nombre que sale en el menú de la GBA'))
+        self.rename_act.setShortcut(QKeySequence(Qt.Key_F2))     # shown in the menu; works anywhere in the window
+        self.rename_act.setShortcutContext(Qt.WindowShortcut)
+        self.addAction(self.rename_act)
         self.replace_act = change.addAction(tr('Sustituir por otro juego…'), self.replace_selected)
         self.replace_act.setToolTip(tr('Pone otro juego del mismo tamaño o menor en su sitio'))
         change.setToolTipsVisible(True)
@@ -987,6 +1004,7 @@ class MainWindow(QMainWindow):
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
         cl.addWidget(sel_row)
         self.table = ListTable(0, 7)
+        self.table.rename_requested.connect(self.rename_selected)
         self.table.setTextElideMode(Qt.ElideRight)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.setHorizontalHeaderLabels([tr('Nombre en el menú'), tr('Título'), tr('Código'), tr('Tamaño'),
@@ -1861,8 +1879,9 @@ class MainWindow(QMainWindow):
                               (tr('Bajar'), self.down_btn, lambda: self.move_selected(+1))):
             menu.addAction(text, slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
         for a in (self.rename_act, self.replace_act):
-            menu.addAction(a.text(), a.trigger).setEnabled(self.change_btn.isVisibleTo(self)
-                                                           and self.change_btn.isEnabled())
+            m = menu.addAction(a.text(), a.trigger)
+            m.setShortcut(a.shortcut())             # only shown here: the window's own action handles the key
+            m.setEnabled(self.change_btn.isVisibleTo(self) and self.change_btn.isEnabled())
         menu.addSeparator()
         for b, slot in ((self.export_btn, self.export), (self.remove_btn, self.remove_selected)):
             menu.addAction(b.text(), slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
@@ -2059,7 +2078,8 @@ class MainWindow(QMainWindow):
 
     def rename_selected(self):
         r = self.selected_row()
-        if r is None or r == 0 or self.items[r].is_gap:
+        if r is None or r == 0 or r >= len(self.items) or self.items[r].is_gap or self.original \
+                or not (self.state == 'warm' and self.idle()):
             return
         it = self.items[r]
         name, ok = QInputDialog.getText(self, tr('Renombrar'),

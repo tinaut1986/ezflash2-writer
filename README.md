@@ -55,7 +55,7 @@ firmware can still be used if you have a copy (Settings > Advanced).
 - **Remove a game**: its space becomes a free gap that the next game that fits will use. **Tools > Compact**
   moves the games together so the free space ends up at the end; their saves move with them.
 - **Reorder, rename, replace**: ▲ ▼ (or Ctrl+Up / Ctrl+Down) move the selected game up or down the list with
-  its save and its name; **Change > Rename** sets its name in the GBA menu; **Change > Replace with another
+  its save and its name; **Change > Rename** (or F2) sets its name in the GBA menu; **Change > Replace with another
   game** puts a game of the same size or smaller in its place (what is left becomes a free gap), keeping the
   save if you say so (offered when it is the same game).
 - **Export / import a game's save** (`.sav`) from the row under the usage bar or the right-click menu.

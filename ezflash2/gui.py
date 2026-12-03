@@ -1008,7 +1008,24 @@ class MainWindow(QMainWindow):
         title, detail, color = STATE_TEXT.get(st, (st, '', '#7a7f87'))
         title, detail = tr(title), (tr(detail) if detail else '')
         self.dev_title.setText(title)
-        self.dev_detail.setText(detail or tr('EZ-Writer (USTC / «EZ-Writer fujitsu») conectado.'))
+        if not detail:
+            product = usbdev.warm_product()
+            if product == usbdev.OPEN_PRODUCT:
+                detail = tr('EZ-Writer conectado, con el firmware propio.')
+            elif product == 'EZ-Writer fujitsu':
+                detail = tr('EZ-Writer conectado, con el firmware original de EZClient.')
+            elif product:
+                detail = tr('EZ-Writer conectado (firmware «{name}»).', name=product)
+            else:
+                detail = tr('EZ-Writer conectado.')
+            # the firmware stays in the writer while it has power: a change in Ajustes waits for a replug
+            loaded = {usbdev.OPEN_PRODUCT: 'open', 'EZ-Writer fujitsu': 'original'}.get(product)
+            wanted = settings_dialog.get(self.settings, 'firmware')
+            if loaded and wanted != loaded:
+                detail += ' ' + (tr('Para usar el original de EZClient, desenchufa el grabador y vuelve a enchufarlo.')
+                                 if wanted == 'original' else
+                                 tr('Para usar el propio, desenchufa el grabador y vuelve a enchufarlo.'))
+        self.dev_detail.setText(detail)
         self.dev_detail.setToolTip(self.dev_detail.text())
         self.dot.setStyleSheet(f'color: {color};')
         if changed:

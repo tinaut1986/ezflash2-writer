@@ -44,15 +44,30 @@ def usable(dev):
         return True
 
 
+_warm_product = None    # product string of the firmware running now; read once per warm-up
+
+
 def state():
     """'warm', 'cold', 'warm-nodriver', 'cold-nodriver' or 'absent'."""
+    global _warm_product
     for name, ids in (('warm', WARM), ('cold', COLD)):
         dev = find(ids)
         if dev is not None:
             ok = usable(dev)
+            if name == 'warm' and ok and not _warm_product:
+                _warm_product = product_name(dev)
+            elif name != 'warm':
+                _warm_product = None
             usb.util.dispose_resources(dev)
             return name if ok else name + '-nodriver'
+    _warm_product = None
     return 'absent'
+
+
+def warm_product():
+    """What the firmware loaded in the writer calls itself (OPEN_PRODUCT for ours, 'EZ-Writer fujitsu' for
+    EZClient's), or '' when not known."""
+    return _warm_product or ''
 
 
 def ensure_warm(firmware_recs, timeout=6.0):

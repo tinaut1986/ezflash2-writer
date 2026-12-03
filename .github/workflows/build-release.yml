@@ -204,7 +204,7 @@ jobs:
             fi
             echo "## Downloads"
             echo
-            echo "- Windows: [EZFlash2Writer-${V}-win-x64-setup.exe](${BASE}/EZFlash2Writer-${V}-win-x64-setup.exe) (includes Zadig for the USB driver)"
+            echo "- Windows: [EZFlash2Writer-${V}-win-x64-setup.exe](${BASE}/EZFlash2Writer-${V}-win-x64-setup.exe) (installs the USB driver)"
             echo "- Linux: [EZFlash2Writer-${V}-linux-x86_64.AppImage](${BASE}/EZFlash2Writer-${V}-linux-x86_64.AppImage) (USB access: see the README for the udev rule)"
             echo "- macOS (unsigned, untested): [Apple Silicon](${BASE}/EZFlash2Writer-${V}-mac-arm64.dmg), [Intel](${BASE}/EZFlash2Writer-${V}-mac-x64.dmg)"
             echo

@@ -174,8 +174,10 @@ python -m ezflash2          (or: pythonw ezflash2_writer.pyw on Windows)
 On Windows install WinUSB for `0547:2131` and `0548:1005` with [Zadig](https://zadig.akeo.ie/) (the button opens its
 website when the app runs from source); on Linux, the udev rule above.
 
-Tests that need no data: `python tests/test_saves.py`, `tests/test_updater.py`, `tests/test_rompatch.py`. Missing
-translations: `python tools/i18n_keys.py ezflash2/locale/en.json`.
+Tests: `pip install -r requirements-dev.txt`, then `python -m pytest tests`. They need no writer and no cart: the
+carts they edit are made in memory (`tests/cartsim.py`), with flash that behaves like the real one. A few also
+check real data when given it: `--cart cart.bin` (a full cart dump) and `--roms folder` (GBA ROMs). Missing
+translations: `python tools/i18n_keys.py ezflash2/locale/en.json` (also one of the tests).
 
 The GBA parts (devkitARM) and the writer firmware (SDCC) are built with their scripts; the results are
 committed, so the app does not need either toolchain:
@@ -252,9 +254,11 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
 - `firmware/` - open writer firmware; `loader/` - GBA menu, free-gap stub and save-patch routines.
 - `packaging/` - PyInstaller spec, Inno Setup script, the Windows driver script and the wdi-simple build
   (`driver/`), icons, Linux desktop file and udev rule.
-- `tests/` - offline tests: `test_saves.py`, `test_updater.py`, `test_rompatch.py` (no data needed); `test_gaps.py`,
-  `test_remove.py`, `test_own_loader.py`, `test_savepatch.py` (take a cart image,
-  `python tests/test_gaps.py cart.bin`); `test_save_patch_roms.py` (takes a folder of ROMs).
+- `tests/` - pytest, offline (`python -m pytest tests`; `.github/workflows/tests.yml` runs them on every push):
+  `test_cart_edits.py` (adding, removing, gaps, compaction, snapshots, own loader on a made-up cart from
+  `cartsim.py`), `test_saves.py`, `test_updater.py`, `test_rompatch.py`, `test_i18n.py`; with real data only:
+  `test_gaps.py`, `test_remove.py`, `test_own_loader.py`, `test_savepatch.py` (`--cart cart.bin`) and
+  `test_save_patch_roms.py` (`--roms folder`).
 - `tools/` - build scripts (`build_loader.py`, `build_lang.py`, `build_font.py`, `build_gap_stub.py`,
   `build_save_patch.py`, `make_icon.py`), `loader_preview.py`, the translation checker (`i18n_keys.py`), hardware
   tests (`fw_check.py`, `fw_write_test.py`) and the reverse-engineering helpers (`extract_fw.py`, `dis8051.py`,

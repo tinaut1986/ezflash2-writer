@@ -1,12 +1,12 @@
 """List edits on a made-up cart (cartsim.py), with the EZLoader stand-in and with the own loader: preparing a
 game, appending it, removing a game (it becomes a gap), adding into a gap, compacting, snapshots and their
-restore, installing the own loader. Run: python -m pytest tests"""
+restore, restoring a full backup, installing the own loader. Run: python -m pytest tests"""
 import dataclasses
 
 import pytest
 
 from cartsim import EZ_PW, LOADER_SIZE, FakeCart, blank_cart, checksum, reader, rom
-from ezflash2 import addgame, edit, gaps, own_loader, remove
+from ezflash2 import addgame, backup, edit, gaps, own_loader, remove
 from ezflash2.addgame import CART_BYTES, NAME_TABLE, NAME_TABLE_END, AddGameError
 from ezflash2.cart import items_from_image
 from ezflash2.flash import ERASE
@@ -261,6 +261,66 @@ def test_snapshot_and_restore(full_cart, tmp_path):
     assert edit.restore_snapshot(c, snap) == len(p.blocks()) + 1        # every block and the SRAM
     assert bytes(c.image) == before and bytes(c.sram) == sram
     assert edit.restore_snapshot(c, snap) == 0                          # nothing left to change
+
+
+# --- full backups and their restore -------------------------------------------------------------------
+
+def full_backup_of(c, tmp_path):
+    c.present = True
+    return backup.backup(tmp_path / 'copias', CART_BYTES, cart=c)
+
+
+def test_restore_backup_rewrites_only_what_changed(full_cart, tmp_path):
+    c = with_saves(full_cart)
+    (tmp_path / 'copias').mkdir()
+    folder = full_backup_of(c, tmp_path)
+    before, sram = bytes(c.image), bytes(c.sram)
+    p = gaps.plan_remove(c.read, c.items(), 2, pw_of(c))
+    gaps.apply(c, p)
+    c.sram[:0x100] = b'\0' * 0x100
+    edited, edited_sram = bytes(c.image), bytes(c.sram)
+    c.erased.clear()
+    res = edit.restore_backup(c, folder, tmp_path / 'snaps', CART_BYTES)
+    assert bytes(c.image) == before and bytes(c.sram) == sram
+    assert res['sram'] and sorted(c.erased) == sorted(set(p.blocks())) and res['blocks'] == len(c.erased)
+    # the snapshot taken first holds the cart as it was before the restore: it undoes it
+    assert edit.describe_snapshot(res['snapshot'])[1:] == (res['blocks'], True)
+    edit.restore_snapshot(c, res['snapshot'])
+    assert bytes(c.image) == edited and bytes(c.sram) == edited_sram
+
+
+def test_restore_backup_on_the_same_cart_writes_nothing(full_cart, tmp_path):
+    (tmp_path / 'copias').mkdir()
+    folder = full_backup_of(full_cart, tmp_path)
+    full_cart.erased.clear()
+    res = edit.restore_backup(full_cart, folder, tmp_path / 'snaps', CART_BYTES)
+    assert res == {'blocks': 0, 'sram': False, 'snapshot': None} and not full_cart.erased
+    assert not (tmp_path / 'snaps').exists()
+
+
+def test_restore_backup_refuses_a_damaged_copy(full_cart, tmp_path):
+    (tmp_path / 'copias').mkdir()
+    folder = full_backup_of(full_cart, tmp_path)
+    img = bytearray((folder / 'cart.bin').read_bytes())
+    img[0x30000] ^= 1
+    (folder / 'cart.bin').write_bytes(img)
+    before = bytes(full_cart.image)
+    with pytest.raises(AddGameError):
+        edit.restore_backup(full_cart, folder, tmp_path / 'snaps', CART_BYTES)
+    (folder / 'cart.bin').write_bytes(img[:ERASE + 5])
+    with pytest.raises(AddGameError):
+        edit.load_backup(folder, CART_BYTES, full_cart.SRAM_BYTES)
+    assert bytes(full_cart.image) == before
+
+
+def test_restore_backup_can_be_cancelled_while_comparing(full_cart, tmp_path):
+    (tmp_path / 'copias').mkdir()
+    folder = full_backup_of(full_cart, tmp_path)
+    full_cart.image[ERASE:2 * ERASE] = b'\0' * ERASE
+    edited = bytes(full_cart.image)
+    with pytest.raises(AddGameError):
+        edit.restore_backup(full_cart, folder, tmp_path / 'snaps', CART_BYTES, cancelled=lambda: True)
+    assert bytes(full_cart.image) == edited and not (tmp_path / 'snaps').exists()
 
 
 def test_old_snapshots_are_pruned(tmp_path, monkeypatch):

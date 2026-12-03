@@ -1,5 +1,6 @@
-"""Safety snapshots of erase blocks before an edit, and putting them back."""
+"""Safety snapshots of erase blocks before an edit, and putting them back; putting a full backup back."""
 import datetime
+import hashlib
 import json
 import pathlib
 
@@ -93,4 +94,65 @@ def restore_snapshot(cart, folder, progress=None):
         if progress:
             progress(n + 1, total, tr('Restaurando'))
     return changed
+
+
+# --- full backups (backup.backup) -------------------------------------------------------------------
+
+def load_backup(folder, cart_bytes, sram_bytes):
+    """Read a full backup folder (cart.bin, sram.bin, contents.json) and check it before anything is written:
+    sizes, and the hash in contents.json if there is one. Returns (image, sram or None, number of games)."""
+    folder = pathlib.Path(folder)
+    f = folder / 'cart.bin'
+    if not f.is_file():
+        raise AddGameError(tr('Esa carpeta no es una copia completa de esta app (falta cart.bin).'))
+    image = f.read_bytes()
+    if not image or len(image) % ERASE or len(image) > cart_bytes:
+        raise AddGameError(tr('cart.bin no tiene un tamaño válido ({n} bytes).', n=len(image)))
+    games = None
+    meta = folder / 'contents.json'
+    if meta.is_file():
+        info = json.loads(meta.read_text())
+        if info.get('sha1') and hashlib.sha1(image).hexdigest() != info['sha1']:
+            raise AddGameError(tr('cart.bin no coincide con el resumen de contents.json: el archivo está dañado.'))
+        games = sum(1 for it in info.get('items', [])[1:] if not it.get('gap'))
+    sram = None
+    s = folder / 'sram.bin'
+    if s.is_file():
+        sram = s.read_bytes()
+        if len(sram) != sram_bytes:
+            raise AddGameError(tr('sram.bin no tiene un tamaño válido ({n} bytes).', n=len(sram)))
+    return image, sram, games
+
+
+def restore_backup(cart, folder, snap_dir, cart_bytes, progress=None, cancelled=lambda: False):
+    """Put a full backup back on the cart: compare block by block, keep a snapshot of the blocks (and the
+    SRAM) that will change, then rewrite only those, each verified, and the SRAM.
+
+    Cancelling is possible while comparing; once writing has begun it goes on to the end (a half-restored
+    cart is worse than a slow one; the snapshot can undo it all). Returns {'blocks', 'sram', 'snapshot'}."""
+    image, sram, _ = load_backup(folder, cart_bytes, cart.SRAM_BYTES)
+    tell = progress or (lambda *_: None)
+    nblocks = len(image) // ERASE
+    differ = []
+    for b in range(nblocks):
+        if cancelled():
+            raise AddGameError(tr('Cancelado.'))
+        if cart.read(b * ERASE, ERASE) != image[b * ERASE:(b + 1) * ERASE]:
+            differ.append(b)
+        tell(b + 1, nblocks, tr('Comparando con la copia'))
+    sram_differs = sram is not None and cart.read_sram() != sram
+    if not differ and not sram_differs:
+        return {'blocks': 0, 'sram': False, 'snapshot': None}
+    if cancelled():
+        raise AddGameError(tr('Cancelado.'))
+    snap = snapshot(cart, differ, snap_dir, tr('antes de restaurar la copia completa'), with_sram=sram_differs,
+                    progress=progress)
+    for n, b in enumerate(differ):
+        rewrite_block(cart, b, image[b * ERASE:(b + 1) * ERASE])
+        tell(n + 1, len(differ), tr('Restaurando'))
+    if sram_differs:
+        cart.write_sram(0, sram, progress=progress)
+        if cart.read_sram() != sram:
+            raise AddGameError(tr('La SRAM no coincide con la copia tras escribirla.'))
+    return {'blocks': len(differ), 'sram': sram_differs, 'snapshot': snap}
 

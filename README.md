@@ -84,6 +84,8 @@ An original cart's dump is checked against No-Intro.
 - Before any change, the blocks that will change (and the SRAM when it changes) are saved as a **snapshot**;
   **Tools > Restore snapshot** puts them back. The last 10 are kept (Settings > General). Every write is read
   back and verified. Optionally, a full backup is made before every change (Settings > Safety).
+- **Tools > Restore full backup** puts a whole backup (games and saves) back: the cart is compared with it, a
+  snapshot is kept of what will change, and only the 128 KiB blocks that differ are rewritten and verified.
 - A **contact test** runs before every read and write: a dirty cart or slot is reported instead of being written
   from the wrong address.
 

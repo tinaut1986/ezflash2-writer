@@ -734,6 +734,16 @@ class Worker(QObject):
         finally:
             c.close()
 
+    def job_restore_backup(self, arg):
+        folder, snap_dir = arg
+        c = self._open_for_write()
+        try:
+            res = edit.restore_backup(c, folder, snap_dir, CART_BYTES, progress=self._prog,
+                                      cancelled=lambda: self._cancel)
+            return dict(res, folder=folder)
+        finally:
+            c.close()
+
 
 class MainWindow(QMainWindow):
     request = Signal(str, object)
@@ -838,6 +848,8 @@ class MainWindow(QMainWindow):
         tools.setToolTipsVisible(True)
         self.backup_act = tools.addAction(tr('Copia de seguridad completa…'), self.do_backup)
         self.restore_act = tools.addAction(tr('Restaurar instantánea…'), self.restore)
+        self.restore_backup_act = tools.addAction(tr('Restaurar copia completa…'), self.restore_backup)
+        self.restore_backup_act.setToolTip(tr('Vuelve a poner en la tarjeta una copia completa (juegos y partidas)'))
         tools.addSeparator()
         self.compact_act = tools.addAction(tr('Compactar…'), self.compact)
         self.compact_act.setToolTip(tr('Junta los juegos para que los huecos libres queden al final'))
@@ -962,6 +974,7 @@ class MainWindow(QMainWindow):
         self.saves_all_act.setEnabled(ready and not self.original
                                       and any(not it.is_gap and it.save_units for it in self.items[1:]))
         self.restore_act.setEnabled(ready and not self.original)
+        self.restore_backup_act.setEnabled(ready and not self.original)
         self.compact_act.setEnabled(ready and any(it.is_gap for it in self.items[1:]))
         self.loader_act.setEnabled(ready and bool(self.items) and not self.original)
         self.add_btn.setEnabled(ready and len(self.items) >= 1)
@@ -1210,7 +1223,7 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Exportado {path}', path=p))
             if result:
                 self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
-        if job in ('add', 'remove', 'compact', 'save_import', 'loader'):   # only after a successful edit; failures keep everything
+        if job in ('add', 'remove', 'compact', 'save_import', 'loader', 'restore_backup'):   # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
@@ -1303,6 +1316,21 @@ class MainWindow(QMainWindow):
             self.append_log(tr('Instantánea restaurada ({n} bloque(s) regrabados).', n=result['changed']))
             QMessageBox.information(self, tr('Instantánea restaurada'),
                                     tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}')
+            self.scan()
+            return
+        elif job == 'restore_backup':
+            if not result['blocks'] and not result['sram']:
+                self.append_log(tr('La tarjeta ya era igual que la copia: no se ha escrito nada.'))
+                QMessageBox.information(self, tr('Copia restaurada'),
+                                        tr('La tarjeta ya era igual que la copia: no se ha escrito nada.'))
+            else:
+                what = tr('{n} bloque(s) regrabados', n=result['blocks'])
+                if result['sram']:
+                    what += tr(' y la SRAM')
+                self.append_log(tr('Copia completa restaurada ({what}).', what=what))
+                QMessageBox.information(self, tr('Copia restaurada'),
+                                        tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}\n\n'
+                                        + tr('Instantánea previa: {path}', path=result['snapshot']))
             self.scan()
             return
         self.update_buttons()
@@ -1818,6 +1846,27 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, tr('Restaurar instantánea'), msg) == QMessageBox.Yes:
             self.append_log(tr('Restaurando {path}…', path=d))
             self.start('restore', d, progress=True)
+
+    def restore_backup(self):
+        d = QFileDialog.getExistingDirectory(self, tr('Copia completa a restaurar'), self.last_dir())
+        if not d:
+            return
+        try:
+            image, sram, games = edit.load_backup(d, CART_BYTES, EZCart.SRAM_BYTES)
+        except (OSError, ValueError, AddGameError) as e:
+            QMessageBox.warning(self, tr('Restaurar'), str(e))
+            return
+        what = human(len(image)) + (tr(', {n} juego(s)', n=games) if games is not None else '')
+        what += tr(' y la SRAM') if sram is not None else tr(', sin SRAM')
+        msg = (tr('Se restaurará la copia completa') + f'\n{d}\n({what}).\n\n'
+               + tr('Primero se compara la tarjeta con la copia (unos 3 minutos) y se guarda una instantánea de lo '
+                    'que vaya a cambiar. Después se borran y se regraban solo los bloques que difieran. '
+                    'Lo que haya ahora en la tarjeta y no esté en la copia se perderá (queda en la instantánea). '
+                    '¿Seguir?'))
+        if QMessageBox.question(self, tr('Restaurar copia completa'), msg) == QMessageBox.Yes:
+            self.settings.setValue('last_dir', d)
+            self.append_log(tr('Restaurando la copia completa {path}…', path=d))
+            self.start('restore_backup', (d, self.snap_dir()), progress=True)
 
     def choose_firmware(self):
         path, _ = QFileDialog.getOpenFileName(

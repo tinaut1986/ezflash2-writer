@@ -19,8 +19,6 @@ permissions:
 
 env:
   PYTHON: '3.12'
-  ZADIG_URL: https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
-  ZADIG_SIZE: '5334088'
 
 jobs:
   vars:
@@ -118,13 +116,11 @@ jobs:
         shell: bash
         run: python -m PyInstaller --noconfirm --distpath dist --workpath build/pyinstaller packaging/ezflash2.spec
 
-      # --- Windows: Inno Setup installer with Zadig for the USB driver ---
-      - name: Zadig (libwdi release, size checked)
+      # --- Windows: Inno Setup installer that also installs the writer's WinUSB driver ---
+      - name: wdi-simple (libwdi at a pinned commit, WinUSB only, WDK redistributable checked by SHA-256)
         if: matrix.name == 'windows'
-        shell: bash
-        run: |
-          curl -fsSL -o packaging/zadig.exe "$ZADIG_URL"
-          test "$(stat -c %s packaging/zadig.exe)" = "$ZADIG_SIZE" || { echo "::error::zadig.exe size differs"; exit 1; }
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\driver\build_wdi_simple.ps1
       - name: Installer
         if: matrix.name == 'windows'
         shell: pwsh

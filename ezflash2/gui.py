@@ -33,7 +33,7 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gamedb, gaps, original, own_loader, saves, theme
+from . import gamedb, gaps, original, own_loader, saves, theme, winusb_driver
 from .info_panel import GameInfo, InfoPanel
 from .flash import ERASE
 from .paths import documents_dir, downloads_dir
@@ -45,9 +45,9 @@ STATE_TEXT = {
     'cold': ('Grabador sin firmware', 'Cargando el firmware…', '#d9a441'),
     'cold-nofirmware': ('Falta el firmware', 'Indica el ZIP de EZClient o el archivo ezwinit.sys (solo una vez).',
                         '#d9a441'),
-    'cold-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0547:2131 con Zadig.', '#d9534f'),
-    'warm-nodriver': ('Sin driver USB', 'Instala WinUSB para el dispositivo 0548:1005 («EZ-Writer fujitsu» o «EZ-Writer open firmware») con Zadig.',
-                      '#d9534f'),
+    'cold-nodriver': ('Sin driver USB', 'Falta el driver WinUSB del grabador (dispositivo 0547:2131).', '#d9534f'),
+    'warm-nodriver': ('Sin driver USB', 'Falta el driver WinUSB del grabador con el firmware cargado (dispositivo '
+                      '0548:1005).', '#d9534f'),
     'warm': ('Grabador listo', '', '#3fb950'),
     # a job or the background check failed: shown until the writer answers again
     'stuck': ('El grabador no responde', 'Desenchúfalo, espera unos segundos y vuelve a enchufarlo.', '#d9534f'),
@@ -794,12 +794,13 @@ class MainWindow(QMainWindow):
         txt.addWidget(self.dev_title)
         txt.addWidget(self.dev_detail, 1)
         self.fw_btn = QPushButton(tr('Elegir firmware…'), clicked=self.choose_firmware)
-        self.zadig_btn = QPushButton(tr('Instalar driver USB…') if bundled_zadig() else tr('Abrir web de Zadig'),
-                                     clicked=self.install_driver)
+        self.driver_btn = QPushButton(
+            tr('Instalar driver USB…') if winusb_driver.script() else tr('Abrir web de Zadig'),
+            clicked=self.install_driver)
         row.addWidget(self.dot)
         row.addLayout(txt, 1)
         row.addWidget(self.fw_btn)
-        row.addWidget(self.zadig_btn)
+        row.addWidget(self.driver_btn)
         dl.addLayout(row)
         outer.addWidget(dev)
 
@@ -951,7 +952,7 @@ class MainWindow(QMainWindow):
                                    path=self.snap_dir()))
         self.update_placeholder()
         self.fw_btn.setVisible(self.state == 'cold-nofirmware')
-        self.zadig_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
+        self.driver_btn.setVisible(bool(self.state and self.state.endswith('nodriver')))
 
     def update_selection_bar(self, ready):
         rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
@@ -1754,18 +1755,43 @@ class MainWindow(QMainWindow):
         self.poll_state()
 
     def install_driver(self):
-        zadig = bundled_zadig()
-        if not zadig:
+        """WinUSB for both identities of the writer in one go (one UAC prompt, a few seconds): the installed
+        app's driver/ezdriver.ps1. Running from source there is none: Zadig's website instead."""
+        if not winusb_driver.script():
             QDesktopServices.openUrl(QUrl('https://zadig.akeo.ie/'))
             return
-        QMessageBox.information(self, tr('Instalar driver USB'), tr(
-            'Se abre Zadig (pedirá permiso de administrador). Elige en la lista «EZ-Writer» (o el dispositivo '
-            '0547:2131 / 0548:1005), deja WinUSB y pulsa «Install Driver». Si el grabador aún no tiene firmware, '
-            'después habrá que hacerlo otra vez para el dispositivo que aparece al cargarlo.'))
+        job = winusb_driver.Elevated('-Install')
         try:
-            os.startfile(str(zadig), cwd=str(zadig.parent))  # cwd: Zadig reads zadig.ini from there
+            if not job.start(int(self.winId())):
+                return                              # the user said No to the UAC prompt
         except OSError as e:
             QMessageBox.warning(self, tr('Instalar driver USB'), str(e))
+            return
+        self.driver_job = job
+        self.driver_btn.setEnabled(False)
+        self.driver_btn.setText(tr('Instalando el driver…'))
+        self.driver_timer = QTimer(self, interval=300, timeout=self.driver_poll)
+        self.driver_timer.start()
+
+    def driver_poll(self):
+        code = self.driver_job.poll()
+        if code is None:
+            return
+        self.driver_timer.stop()
+        self.driver_job = None
+        self.driver_btn.setEnabled(True)
+        self.driver_btn.setText(tr('Instalar driver USB…'))
+        if code:
+            log = winusb_driver.log_path()
+            try:
+                detail = '\n'.join(log.read_text(encoding='utf-8-sig', errors='replace').splitlines()[-8:])
+            except OSError:
+                detail = ''
+            QMessageBox.warning(self, tr('Instalar driver USB'),
+                                tr('No se ha podido instalar el driver USB (código {code}).', code=code)
+                                + (f'\n\n{detail}' if detail else '') + f'\n\n{log}')
+        self.state = None
+        self.poll_state()
 
     def about(self):
         from .about_dialog import AboutDialog
@@ -1781,14 +1807,6 @@ class MainWindow(QMainWindow):
 
 
 APP_ICON = pathlib.Path(__file__).resolve().parent / 'icon.png'
-
-
-def bundled_zadig():
-    """Zadig as the Windows installer puts it next to the app (driver/zadig.exe), or None."""
-    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
-        return None
-    p = pathlib.Path(sys.executable).resolve().parent / 'driver' / 'zadig.exe'
-    return p if p.is_file() else None
 
 
 def main():

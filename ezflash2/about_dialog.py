@@ -52,8 +52,8 @@ class AboutDialog(QDialog):
             tr('Nombres, datos y carátulas de los juegos: {db} y {thumbs} (opcional, se descargan de GitHub).',
                db=_link('https://github.com/libretro/libretro-database', 'libretro-database'),
                thumbs=_link('https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance', 'libretro-thumbnails')),
-            tr('Driver USB en Windows: {zadig} (libwdi, GPLv3), incluido sin cambios en el instalador.',
-               zadig=_link('https://zadig.akeo.ie/', 'Zadig')),
+            tr('Driver USB en Windows: WinUSB, instalado con {libwdi} (LGPLv3; su wdi-simple, sin cambios en el '
+               'código).', libwdi=_link('https://github.com/pbatard/libwdi', 'libwdi')),
             tr('Interfaz: {qt} (LGPLv3). USB: {pyusb} y {libusb} (LGPL).',
                qt=_link('https://doc.qt.io/qtforpython/', 'Qt for Python'),
                pyusb=_link('https://github.com/pyusb/pyusb', 'pyusb'), libusb=_link('https://libusb.info/', 'libusb')),

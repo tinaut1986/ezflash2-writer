@@ -1,7 +1,7 @@
 # Third-party notices
 
 EZ-Flash II Writer is MIT licensed (see `LICENSE`). The packages built from it also contain, or the app uses,
-the following works under their own licences. None of them is modified.
+the following works under their own licences. None of their code is modified.
 
 | Work | Licence | Where | Source |
 |---|---|---|---|
@@ -10,7 +10,8 @@ the following works under their own licences. None of them is modified.
 | pyusb | BSD-3-Clause | All packages | https://github.com/pyusb/pyusb |
 | certifi (Mozilla CA bundle) | MPL-2.0 | All packages | https://github.com/certifi/python-certifi |
 | Python | PSF License | All packages | https://www.python.org/ |
-| Zadig 2.9 (libwdi) | GPL-3.0 | Windows installer only, a separate program in `driver\` | https://github.com/pbatard/libwdi |
+| wdi-simple (libwdi, commit 30df0c0) | LGPL-3.0 | Windows installer only, a separate program in `driver\`. Built from libwdi's source with only its build settings changed (WinUSB only, no ARM64 helper): `packaging/driver/build_wdi_simple.ps1` | https://github.com/pbatard/libwdi |
+| WinUSB co-installers (WdfCoInstaller01011.dll, winusbcoinstaller2.dll) | Microsoft WDK 8.0 redistributable components | Inside wdi-simple, which writes them next to the driver it prepares | https://go.microsoft.com/fwlink/p/?LinkID=253170 |
 | DejaVu fonts (rasterised into the GBA loader's menu) | Bitstream Vera / Arev font licence | `loader/source/font_data.c`, `ezflash2/own_loader.gba` | https://dejavu-fonts.github.io/ |
 
 Game names, details and pictures shown by the app come from libretro-database and libretro-thumbnails. They

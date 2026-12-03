@@ -8,5 +8,5 @@ firmware/build/
 ezflash2/_build.py
 build/
 dist/
-packaging/zadig*.exe
+packaging/driver/wdi-simple.exe
 build_log.txt

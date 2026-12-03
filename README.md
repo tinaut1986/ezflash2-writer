@@ -31,7 +31,7 @@ ROM, back up and restore the save.
 
 - The **EZ-Flash II** cartridge (tested with the 256 Mbit one) and its **EZ-Writer** USB writer.
 - A PC with Windows 10/11 (64-bit), Linux (x86-64) or macOS. No Python needed for the packaged app.
-- On Windows, the WinUSB driver for the writer: the app installs it with the bundled Zadig (see [Install](#install)).
+- On Windows, the WinUSB driver for the writer: the installer puts it in place (see [Install](#install)).
 
 EZClient itself is not needed. The project has its own open firmware for the writer; EZClient's original
 firmware can still be used if you have a copy (Settings > Advanced).
@@ -120,11 +120,12 @@ of the original EZLoader is kept on the PC the first time. The original can stil
 
 Download the package for your system from [Releases](https://github.com/tinaut1986/ezflash2-writer/releases).
 
-- **Windows** (10/11, 64-bit): `EZFlash2Writer-X.Y.Z-win-x64-setup.exe`, installed for your user (no administrator
-  rights). The writer needs the WinUSB driver once for each of its two USB identities: `0547:2131` (just plugged
-  in, no firmware) and `0548:1005` (after the app loads its firmware). When the app says there is no driver,
-  **Install USB driver…** opens the bundled [Zadig](https://zadig.akeo.ie/) with WinUSB selected: pick the
-  EZ-Writer and click *Install Driver*. It may have to be done twice, once for each identity.
+- **Windows** (10/11, 64-bit): `EZFlash2Writer-X.Y.Z-win-x64-setup.exe`, installed for your user. The installer
+  also installs the writer's WinUSB driver, the one step that asks for administrator rights (a few seconds), so
+  the writer works the first time it is plugged in. The driver covers both of the writer's USB identities:
+  `0547:2131` (just plugged in, no firmware) and `0548:1005` (after the app loads its firmware). If that step
+  was skipped, **Install USB driver…** in the app does the same. Updates never ask again; uninstalling offers
+  to remove the driver.
 - **Linux** (x86-64): `EZFlash2Writer-X.Y.Z-linux-x86_64.AppImage`; `chmod +x` it and run it. To use the writer
   without root, install the udev rule once
   ([`packaging/linux/60-ezflash2-writer.rules`](packaging/linux/60-ezflash2-writer.rules)):
@@ -154,7 +155,7 @@ Snapshots and backups go to `Documents/EZFlash2Writer` (Settings > General).
 
 | What you see | What to do |
 |---|---|
-| *No driver* (Windows) | **Install USB driver…**, pick the EZ-Writer, *Install Driver*. Repeat if it asks again after the firmware loads. |
+| *No driver* (Windows) | **Install USB driver…** and accept the administrator prompt. If it fails, the message shows the end of `driver\ezdriver.log` in the app's folder. |
 | *The writer is not answering* | Unplug it, wait a few seconds, plug it in again. |
 | *The writer is busy* | Another program (or another copy of this app) holds it: close it. |
 | The cart reads wrong or the contact test fails | Clean the cart's contacts and the writer's slot with isopropyl alcohol. |
@@ -170,7 +171,8 @@ pip install -r requirements.txt
 python -m ezflash2          (or: pythonw ezflash2_writer.pyw on Windows)
 ```
 
-On Windows install WinUSB with Zadig for `0547:2131` and `0548:1005`; on Linux, the udev rule above.
+On Windows install WinUSB for `0547:2131` and `0548:1005` with [Zadig](https://zadig.akeo.ie/) (the button opens its
+website when the app runs from source); on Linux, the udev rule above.
 
 Tests that need no data: `python tests/test_saves.py`, `tests/test_updater.py`, `tests/test_rompatch.py`. Missing
 translations: `python tools/i18n_keys.py ezflash2/locale/en.json`.
@@ -194,7 +196,7 @@ GitHub Release.
 
 | Package | Built with |
 |---|---|
-| Windows installer | PyInstaller (`packaging/ezflash2.spec`) + Inno Setup (`packaging/installer.iss`), with Zadig 2.9 |
+| Windows installer | PyInstaller (`packaging/ezflash2.spec`) + Inno Setup (`packaging/installer.iss`), with libwdi's wdi-simple (`packaging/driver/`) |
 | Linux AppImage | PyInstaller + appimagetool (`packaging/linux/`) |
 | macOS `.dmg` (arm64, x64) | PyInstaller (`.app`) + hdiutil |
 
@@ -248,7 +250,8 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
     `own_loader.py`, `backup.py`, `rompatch.py`;
   - the rest: `gamedb.py` (libretro), `updater.py`, `paths.py`, `i18n.py` + `locale/`.
 - `firmware/` - open writer firmware; `loader/` - GBA menu, free-gap stub and save-patch routines.
-- `packaging/` - PyInstaller spec, Inno Setup script, Zadig settings, icons, Linux desktop file and udev rule.
+- `packaging/` - PyInstaller spec, Inno Setup script, the Windows driver script and the wdi-simple build
+  (`driver/`), icons, Linux desktop file and udev rule.
 - `tests/` - offline tests: `test_saves.py`, `test_updater.py`, `test_rompatch.py` (no data needed); `test_gaps.py`,
   `test_remove.py`, `test_own_loader.py`, `test_savepatch.py` (take a cart image,
   `python tests/test_gaps.py cart.bin`); `test_save_patch_roms.py` (takes a folder of ROMs).
@@ -262,7 +265,9 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
 
 - [Free EZ Tool](https://freezetool.sourceforge.net/) (J. Panczyk, GPLv2) was used to confirm the writer's protocol;
   none of its code or data is in this project.
-- The Windows installer includes [Zadig](https://github.com/pbatard/libwdi) (GPLv3), unchanged.
+- The Windows installer includes wdi-simple from [libwdi](https://github.com/pbatard/libwdi) (LGPLv3), built from
+  its source with WinUSB only (`packaging/driver/build_wdi_simple.ps1`), and the WinUSB co-installers from
+  Microsoft's WDK 8.0 redistributable components that libwdi embeds.
 - The GBA menu's fonts are rasterised from DejaVu (Bitstream Vera licence).
 - Box art and game details are downloaded at run time from libretro's databases and libretro-thumbnails; none
   are in this repository. The pictures in this README show them as the app does.
@@ -272,5 +277,5 @@ Game Boy Advance is a trademark of Nintendo. This project is not affiliated with
 
 ## License
 
-[MIT](LICENSE), © 2026 Tinaut1986. The Windows installer also carries Zadig, and the app uses Qt for Python
-and libusb, under their own licences: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE), © 2026 Tinaut1986. The Windows installer also carries libwdi's wdi-simple, and the app uses Qt for
+Python and libusb, under their own licences: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

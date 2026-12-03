@@ -9,7 +9,8 @@ add locale/<code>.json (same keys as en.json) and list it in LANGUAGES.
 import json
 import pathlib
 
-LANGUAGES = [('es', 'Español'), ('en', 'English')]
+LANGUAGES = [('es', 'Español'), ('en', 'English'), ('fr', 'Français'), ('de', 'Deutsch'), ('it', 'Italiano'),
+             ('pt', 'Português')]
 _LOCALE = pathlib.Path(__file__).resolve().parent / 'locale'
 _table = {}
 _lang = 'es'

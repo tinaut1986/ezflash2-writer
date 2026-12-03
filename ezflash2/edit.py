@@ -11,12 +11,26 @@ from .i18n import tr
 
 # --- snapshots -----------------------------------------------------------------------------------
 
+def _new_folder(out_dir):
+    """A new snapshot folder named after the time; a second one in the same second gets -2, -3... (it still
+    sorts after the first, which list_snapshots and journal.pending rely on)."""
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    base = pathlib.Path(out_dir) / f'ezflash2-instantanea-{stamp}'
+    base.parent.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 100):
+        out = base if n == 1 else base.with_name(f'{base.name}-{n}')
+        try:
+            out.mkdir()
+            return out
+        except FileExistsError:
+            continue
+    raise FileExistsError(str(base))
+
+
 def snapshot(cart, blocks, out_dir, label, with_sram=False, progress=None):
     """Save the given 128 KiB erase blocks (read twice and compared) so an edit can be undone; optionally
     the SRAM too (also read twice)."""
-    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
-    out = pathlib.Path(out_dir) / f'ezflash2-instantanea-{stamp}'
-    out.mkdir(parents=True, exist_ok=False)
+    out = _new_folder(out_dir)
     manifest = {'label': label, 'blocks': []}
     for b in sorted(set(blocks)):
         a = cart.read(b * ERASE, ERASE)
@@ -39,9 +53,7 @@ def snapshot(cart, blocks, out_dir, label, with_sram=False, progress=None):
 
 def snapshot_from_image(image, blocks, out_dir, label, sram=None):
     """Like snapshot(), from an image that was already read twice and compared; optionally with the SRAM."""
-    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
-    out = pathlib.Path(out_dir) / f'ezflash2-instantanea-{stamp}'
-    out.mkdir(parents=True, exist_ok=False)
+    out = _new_folder(out_dir)
     manifest = {'label': label, 'blocks': []}
     for b in sorted(set(blocks)):
         name = f'block_{b:04X}.bin'

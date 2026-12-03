@@ -30,8 +30,9 @@ ROM, back up and restore the save.
 ## What you need
 
 - The **EZ-Flash II** cartridge (tested with the 256 Mbit one) and its **EZ-Writer** USB writer. 512 Mbit and
-  1 Gbit carts are recognised (by reading only), shown and backed up whole, but for now the app writes only in
-  their first 32 MB (writing further is not confirmed yet).
+  1 Gbit carts are recognised (by reading only), shown, backed up and written whole. Writing past the first
+  32 MB follows what EZClient does but has not been tried on a real 512 Mbit / 1 Gbit cart yet: make a full
+  backup first. The own loader only sees the first 32 MB, so a list that goes further needs the EZLoader.
 - A PC with Windows 10/11 (64-bit), Linux (x86-64) or macOS. No Python needed for the packaged app.
 - On Windows, the WinUSB driver for the writer: the installer puts it in place (see [Install](#install)).
 

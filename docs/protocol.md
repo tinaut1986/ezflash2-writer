@@ -187,8 +187,10 @@ New commands:
 - Bigger carts (issue #13). The size is found by reading only (`cart.count_pages`): some spots of page 0 are
   compared with pages 1 and 2 through the page register; a 256 Mbit cart shows page 0 again on every page
   (seen on the owner's cart). Reading and backing up a whole 512 Mbit / 1 Gbit cart selects the pages as
-  EZClient's backup path does. Writing stays in page 0 (`flash.WRITABLE`, checked in `flash`, `save.plan` and
-  `edit.restore_backup` before anything is written) until it can be tried on a real cart.
+  EZClient's backup path does. Writing past 32 MiB moves the page window first (`flash.Flasher._window`), as
+  described below, and puts page 0 back after each block (`flash.back_to_page_0`); a write past the cart's
+  size is refused (on a smaller cart the page register would wrap round to page 0). The own loader's menu only
+  reaches the first 32 MiB (`own_loader.SEES`), so a list that goes further keeps the EZLoader.
   Not tried on a real 512 Mbit / 1 Gbit cart.
   EZClient v3.26's write path past 32 MiB, read from its code (class with vtable 0x45C814, game-write loop
   around 0x4182ED-0x419990, window state in `[obj+0x355c]`), when the cart is bigger than 32 MiB:
@@ -202,7 +204,7 @@ New commands:
     0-255 and a 24-bit address.
   - After writing it puts window 0 back (0x41936D, 0x4198EF), as the list rewrite at 0x4062F0 does.
   So writing past 32 MiB looks like: `select_page(off // PAGE)`, write mode, then erase/program at
-  `off % PAGE`. Nothing in this is tried on hardware yet.
+  `off % PAGE`. That is what the app does now; not tried on hardware yet.
 - What EZClient's 281-command block to halfwords 0x52-0x54 / 0x62-0x64 talks to (CPLD or RTC); the app does
   not need it.
 - Commands 0x20, 0x21; the save area (SRAM) layout and how the loader backs saves up.

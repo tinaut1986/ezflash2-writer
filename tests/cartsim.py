@@ -90,6 +90,7 @@ class FakeCart:
         self.sram = bytearray(sram if sram is not None else b'\xff' * SRAM_BYTES)
         self.w = SimpleNamespace(open_fw=True)
         self.erased = []
+        self.size = len(self.image)       # like cart.EZCart.size
 
     def read(self, off, n):
         return bytes(self.image[off:off + n])

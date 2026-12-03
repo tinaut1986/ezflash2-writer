@@ -576,11 +576,11 @@
   "Partidas": "Saves",
   "Espacio para partidas en la SRAM de la tarjeta (252 KB)": "Space for saves in the cart's SRAM (252 KB)",
   "Juegos": "Games",
-  "Espacio para juegos en la tarjeta (32 MB)": "Space for games on the cart (32 MB)",
   "El bloque {block} no ha quedado vacío tras borrarlo {n} veces ({bad} bytes sin borrar, el primero en {first}).": "Block {block} is not empty after erasing it {n} times ({bad} bytes not erased, the first at {first}).",
-  "La copia es distinta de la tarjeta más allá de los primeros 32 MB ({n} bloque(s)), y la app todavía no sabe grabar ahí. No se ha escrito nada.": "The backup differs from the cart past the first 32 MB ({n} block(s)), and the app cannot write there yet. Nothing was written.",
-  "La app todavía no graba más allá de los primeros 32 MB de la tarjeta (posición {off}).": "The app does not write past the first 32 MB of the cart yet (position {off}).",
   "La lista de esta tarjeta pasa de los primeros 32 MB y el cargador propio todavía no ve más allá: se deja el cargador que tiene.": "This cart's list goes past the first 32 MB and the own loader cannot see beyond them yet: the cart keeps its loader.",
-  "Tarjeta de {size}: se lee y se copia entera, pero de momento la app solo graba en los primeros 32 MB.": "{size} cart: it is read and backed up whole, but for now the app only writes in the first 32 MB.",
-  "Estos cambios tendrían que grabar más allá de los primeros 32 MB de la tarjeta, y la app todavía no sabe grabar ahí. No se ha escrito nada.": "These changes would have to write past the first 32 MB of the cart, and the app cannot write there yet. Nothing was written."
+  "La copia es más grande que la tarjeta y distinta de ella más allá de su final ({n} bloque(s)). No se ha escrito nada.": "The backup is bigger than the cart and differs from it past its end ({n} block(s)). Nothing was written.",
+  "La posición {off} queda fuera de la tarjeta ({size} MB).": "Position {off} is outside the cart ({size} MB).",
+  "Espacio para juegos en la tarjeta": "Space for games on the cart",
+  "Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a EZClient pero no se ha probado en una tarjeta real; haz una copia completa antes de grabar.": "{size} cart: writing past the first 32 MB follows EZClient but has not been tried on a real cart; make a full backup before writing.",
+  "El cargador propio solo ve los primeros 32 MB de la tarjeta y la lista pasaría de ahí: los juegos del final no saldrían en su menú. Para usar más espacio la tarjeta necesita el EZLoader original. No se ha escrito nada.": "The own loader only sees the cart's first 32 MB and the list would go past them: the last games would not show in its menu. To use more space the cart needs the original EZLoader. Nothing was written."
 }

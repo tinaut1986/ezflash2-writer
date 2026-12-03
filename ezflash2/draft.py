@@ -14,6 +14,7 @@ import copy
 import re
 from dataclasses import dataclass, field
 
+from . import own_loader
 from .addgame import CART_BYTES, SRAM_UNITS, AddGameError
 from .gaps import GAP_CODE, GAP_NAME, GAP_TITLE, is_gap
 from .i18n import tr
@@ -48,8 +49,12 @@ class Entry:
 
 
 class Draft:
-    def __init__(self, items, names):
-        """items: the cart's list (cart.Item, item 0 the loader); names: the menu names of items[1:]."""
+    def __init__(self, items, names, size=CART_BYTES):
+        """items: the cart's list (cart.Item, item 0 the loader); names: the menu names of items[1:]; size: the
+        cart's flash (bigger carts: cart.EZCart.size)."""
+        if items and own_loader.is_own(items[0]):
+            size = min(size, own_loader.SEES)       # its menu does not reach further
+        self.size = size
         self.base = list(items)
         self.base_names = [names[k - 1] if k - 1 < len(names) else it.title for k, it in enumerate(items[1:], 1)]
         self.loader = items[0]
@@ -125,9 +130,9 @@ class Draft:
                 _, k = min(fits)
                 self._into(k, game, keep_save=False)
                 return k
-            if self.end() + size > CART_BYTES:
+            if self.end() + size > self.size:
                 raise AddGameError(tr('No cabe: necesita {need} y quedan {free}.', need=f'{size / 2**20:.2f} MB',
-                                      free=f'{max(0, CART_BYTES - self.end()) / 2**20:.2f} MB'))
+                                      free=f'{max(0, self.size - self.end()) / 2**20:.2f} MB'))
             if self.units_used() + need > SRAM_UNITS:
                 raise AddGameError(tr('No queda sitio para su partida: necesita {need} KB y quedan {free} KB de los '
                                       '252 KB para partidas de la tarjeta.', need=need * 4,
@@ -268,7 +273,7 @@ class Draft:
                         if e.kind == 'cart' and e.name != self.base_names[e.src_index - 1]],
             'saves': [e.name for e in self.entries if e.kind != 'gap' and isinstance(e.save, bytes)],
             'gaps': sum(e.size for e in self.entries if e.is_gap),
-            'free_end': CART_BYTES - self.end(),
+            'free_end': self.size - self.end(),
         }
         out['write'] = (sum(e.size for e in self.entries if e.kind == 'new')
                         + sum(size for _, size in out['moved']))

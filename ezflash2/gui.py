@@ -524,7 +524,7 @@ class Worker(QObject):
             items = c.items()
             install = (self.install_own_loader and bool(items)
                        and not own_loader.is_current(c.read, items[0]))
-            if install and not own_loader.fits(items):
+            if install and (not own_loader.fits(items) or d.end() > own_loader.SEES):
                 self.log.emit(_loader_past_32())
                 install = False
             p = cartsave.plan(c, d, install_loader=install, progress=self._prog, cancelled=lambda: self._cancel)
@@ -1049,7 +1049,7 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(16)
         for bar, text, tip, stretch in (
-                (games, tr('Juegos'), tr('Espacio para juegos en la tarjeta (32 MB)'), 4),
+                (games, tr('Juegos'), tr('Espacio para juegos en la tarjeta'), 4),
                 (saves_bar, tr('Partidas'), tr('Espacio para partidas en la SRAM de la tarjeta (252 KB)'), 1)):
             col = QVBoxLayout()
             col.setContentsMargins(0, 0, 0, 0)
@@ -1414,8 +1414,9 @@ class MainWindow(QMainWindow):
             else:
                 self.cart_title.setText('EZ-Flash II · ' + size_name(self.cart_bytes))
                 if self.cart_bytes > CART_BYTES:
-                    self.append_log(tr('Tarjeta de {size}: se lee y se copia entera, pero de momento la app solo graba '
-                                       'en los primeros 32 MB.', size=size_name(self.cart_bytes)))
+                    self.append_log(tr('Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a '
+                                       'EZClient pero no se ha probado en una tarjeta real; haz una copia completa '
+                                       'antes de grabar.', size=size_name(self.cart_bytes)))
                 self.update_detail()
                 if any(it.save_units for it in self.items[1:]):
                     QTimer.singleShot(0, lambda sig=self.cart_sig: self.read_saves(sig))
@@ -1658,7 +1659,7 @@ class MainWindow(QMainWindow):
             self.append_log(tr('La tarjeta leída no es aquella en la que se hicieron los cambios pendientes: se '
                                'descartan ({n}).', n=d.pending()))
         if not same:
-            self.draft = drafts.Draft(items, names) if items and not self.original else None
+            self.draft = drafts.Draft(items, names, self.cart_bytes) if items and not self.original else None
         self.refresh_view()
 
     def refresh_view(self, select=None):
@@ -1881,7 +1882,7 @@ class MainWindow(QMainWindow):
                                 tr('¿Olvidar los {n} cambio(s) pendientes? La tarjeta no se ha tocado.', n=n)) \
                 != QMessageBox.Yes:
             return
-        self.draft = drafts.Draft(self.base_items, self.base_names)
+        self.draft = drafts.Draft(self.base_items, self.base_names, self.cart_bytes)
         self.append_log(tr('Cambios pendientes descartados ({n}).', n=n))
         self.refresh_view()
 
@@ -2111,7 +2112,7 @@ class MainWindow(QMainWindow):
 
     def open_add_dialog(self, files):
         from .add_dialog import AddDialog
-        dlg = AddDialog(self, files, self.items, self.gameinfo.db, self.last_dir())
+        dlg = AddDialog(self, files, self.items, self.gameinfo.db, self.last_dir(), self.cart_bytes)
         if not dlg.exec():
             return
         try:

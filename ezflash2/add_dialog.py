@@ -60,11 +60,11 @@ class Candidate:
         return dataclasses.replace(self.game, name=clean)
 
 
-def plan_places(items, games):
+def plan_places(items, games, cart_bytes=CART_BYTES):
     """Where each game would go, as the add job will place them one after the other: the smallest free gap
     that holds it and its save, else the end of the list. -> [(text, ok)]"""
     holes = [[it.size, it.save_units, it.offset] for it in items[1:] if it.is_gap]
-    end_free = CART_BYTES - (items[-1].offset + items[-1].size) if items else 0
+    end_free = cart_bytes - (items[-1].offset + items[-1].size) if items else 0
     used = sum(it.save_units for it in items[1:])
     out = []
     for g in games:
@@ -93,9 +93,9 @@ def plan_places(items, games):
 class AddDialog(QDialog):
     COLS = 7      # Juego, Código, Tamaño, Partida, Nombre en el menú, Parche, Dónde
 
-    def __init__(self, parent, files, items, db, start_dir):
+    def __init__(self, parent, files, items, db, start_dir, cart_bytes=CART_BYTES):
         super().__init__(parent)
-        self.items, self.db, self.start_dir = items, db, start_dir
+        self.items, self.db, self.start_dir, self.cart_bytes = items, db, start_dir, cart_bytes
         self.rows = []
         self.setWindowTitle(tr('Añadir juegos'))
         self.resize(1060, 420)
@@ -189,7 +189,7 @@ class AddDialog(QDialog):
         self.table.setRowCount(0)       # drops the old name boxes and patch buttons
         self.table.setRowCount(len(self.rows))
         ready = [c.game for c in self.rows if c.game]
-        places = iter(plan_places(self.items, ready))
+        places = iter(plan_places(self.items, ready, self.cart_bytes))
         self.all_ok = bool(self.rows)
         for r, c in enumerate(self.rows):
             g = c.game

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from . import own_loader
 from .addgame import NAME_TABLE, NAME_TABLE_END, AddGameError, placed_image
 from .cart import walk
-from .flash import ERASE, WRITABLE, rewrite_block
+from .flash import ERASE, cart_size, rewrite_block
 from .gaps import _record, gap_header, logo_of
 from .i18n import tr
 from .savepatch import move_save
@@ -63,8 +63,12 @@ def plan(cart, draft, install_loader=False, progress=None, cancelled=lambda: Fal
     entries, offsets = draft.entries, draft.offsets()
     end = draft.end()
     base_end = draft.base[-1].offset + draft.base[-1].size
-    if end > max(WRITABLE, base_end):
+    if end > max(cart_size(cart), base_end):
         raise AddGameError(tr('Los juegos no caben en la tarjeta.'))
+    if end > own_loader.SEES and (install_loader or own_loader.is_own(draft.loader)):
+        raise AddGameError(tr('El cargador propio solo ve los primeros 32 MB de la tarjeta y la lista pasaría de '
+                              'ahí: los juegos del final no saldrían en su menú. Para usar más espacio la tarjeta '
+                              'necesita el EZLoader original. No se ha escrito nada.'))
 
     patches = {}            # offset -> bytes (whole items or small changes)
 
@@ -150,9 +154,6 @@ def plan(cart, draft, install_loader=False, progress=None, cancelled=lambda: Fal
     # the blocks: what they hold now (read twice) and what they will hold
     touched = sorted({b for off, data in patches.items()
                       for b in range(off // ERASE, (off + len(data) - 1) // ERASE + 1)})
-    if any((b + 1) * ERASE > WRITABLE for b in touched):
-        raise AddGameError(tr('Estos cambios tendrían que grabar más allá de los primeros 32 MB de la tarjeta, y la '
-                              'app todavía no sabe grabar ahí. No se ha escrito nada.'))
     old_blocks, new_blocks = {}, {}
     for n, b in enumerate(touched):
         if cancelled():

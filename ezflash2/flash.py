@@ -7,11 +7,10 @@ import time
 from .usbdev import EP_REPLY, EP_DATA_OUT
 from .i18n import tr
 
+PAGE = 32 * 1024 * 1024     # what the GBA sees at once; bigger carts are written one page at a time
+
 ERASE = 0x20000     # 128 KiB erase block
 CHUNK = 0x8000      # 32 KiB program unit used by EZClient
-# Writing is done only in the first 32 MiB (page 0) for now: on 512 Mbit / 1 Gbit carts the other pages are
-# read (backups) but how EZClient writes there is not confirmed yet (issue #13).
-WRITABLE = 32 * 1024 * 1024
 PACKET = 64         # firmware programs one 64-byte write buffer per USB packet
 
 
@@ -34,11 +33,24 @@ class Flasher:
         return r[0] | r[1] << 8
 
     def write_mode(self):
-        if getattr(self.c, 'page', 0) not in (0, None):
-            self.c.select_page(0)       # a read past 32 MiB moved the window: writes go to page 0 only
         self.c._reg(0xE2, 0x15FF)
         self.c.amd_reset()
         self.c.amd_reset()
+
+    def _window(self, off, n):
+        """Make the page holding [off, off + n) the one the commands reach and return off inside it.
+
+        Erase and program only carry an offset within 32 MiB (a block byte, a 24-bit halfword address). Past
+        them EZClient moves the page register first: leave write mode, page register, write mode, AMD reset
+        (its game-write loop; docs/protocol.md), which is select_page followed by write_mode."""
+        _check_writable(self.c, off, n)
+        page = off // PAGE
+        if (off + n - 1) // PAGE != page:
+            raise ValueError('a flash write cannot cross a 32 MiB page')
+        if getattr(self.c, 'page', 0) != page:
+            self.c.select_page(page)
+            self.write_mode()
+        return off % PAGE
 
     def read_mode(self):
         self.c.amd_reset()
@@ -47,15 +59,15 @@ class Flasher:
     # operations (call write_mode() first, read_mode() before reading) ---------------------------
     def erase_block(self, block, timeout=15.0):
         """Erase 128 KiB block `block` on both chips; waits until it reads FFFF."""
-        _check_writable(block * ERASE, ERASE)
+        local = self._window(block * ERASE, ERASE) // ERASE
         if self.w.open_fw:
             t = time.time()
-            ok, _, _ = self.w.erase(block, 1, timeout_per_block=timeout)
+            ok, _, _ = self.w.erase(local, 1, timeout_per_block=timeout)
             if not ok:
                 raise FlashError(tr('El borrado del bloque {block} no terminó en {s} s.', block=f'0x{block:X}',
                                      s=f'{timeout:.0f}'))
             return time.time() - t
-        hw = block << 16
+        hw = local << 16
         for a, v in ((0xAAA, 0xAA), (0x554, 0x55), (0xAAA, 0x80), (0xAAA, 0xAA), (0x554, 0x55)):
             self._w16(a, v)
         self._w16(hw, 0x30)
@@ -74,7 +86,12 @@ class Flasher:
         """Program data (multiple of 64 bytes) at byte offset off (64-byte aligned), firmware mode 0x66."""
         if off % PACKET or len(data) % PACKET or not data:
             raise ValueError('program() needs 64-byte aligned offset and length')
-        _check_writable(off, len(data))
+        if off // PAGE != (off + len(data) - 1) // PAGE:      # one page at a time
+            cut = (off // PAGE + 1) * PAGE
+            self.program(off, data[:cut - off])
+            self.program(cut, data[cut - off:])
+            return
+        off = self._window(off, len(data))
         if len(data) > PACKET and off % CHUNK and not self.w.open_fw:
             # multi-packet programs that did not start on a 32 KiB boundary hung the firmware
             raise ValueError('multi-packet program() must start on a 32 KiB boundary')
@@ -86,10 +103,23 @@ class Flasher:
             time.sleep(0.02)
 
 
-def _check_writable(off, n):
-    if off + n > WRITABLE:
-        raise FlashError(tr('La app todavía no graba más allá de los primeros 32 MB de la tarjeta (posición {off}).',
-                            off=f'0x{off:07X}'))
+def cart_size(cart):
+    """The cart's flash in bytes (cart.EZCart.size, found by reading when it is opened); 32 MiB if unknown."""
+    return getattr(cart, 'size', None) or PAGE
+
+
+def _check_writable(cart, off, n):
+    """Past the end of a smaller cart the page register wraps round to page 0: such a write would land on the
+    loader."""
+    if off < 0 or off + n > cart_size(cart):
+        raise FlashError(tr('La posición {off} queda fuera de la tarjeta ({size} MB).', off=f'0x{off:07X}',
+                            size=cart_size(cart) // 2**20))
+
+
+def back_to_page_0(cart):
+    """Leave the window on page 0, as EZClient does after writing: the GBA starts the loader from there."""
+    if getattr(cart, 'page', 0) not in (0, None):
+        cart.select_page(0)
 
 
 def rewrite_block(cart, block, new, expect_old=None):
@@ -100,7 +130,7 @@ def rewrite_block(cart, block, new, expect_old=None):
     """
     if len(new) != ERASE:
         raise ValueError('rewrite_block needs exactly 128 KiB')
-    _check_writable(block * ERASE, ERASE)
+    _check_writable(cart, block * ERASE, ERASE)
     off = block * ERASE
     f = Flasher(cart)
     f.read_mode()
@@ -116,7 +146,9 @@ def rewrite_block(cart, block, new, expect_old=None):
         if part != b'\xff' * CHUNK:
             f.program(off + o, part)
     f.read_mode()
-    if cart.read(off, ERASE) != new:
+    ok = cart.read(off, ERASE) == new
+    back_to_page_0(cart)
+    if not ok:
         raise FlashError(tr('El bloque {block} no coincide tras regrabarlo. Restaura desde la copia de seguridad.',
                              block=f'0x{block:X}'))
     return 1

@@ -97,6 +97,11 @@ class FakeCart:
     def items(self):
         return items_from_image(self.image)
 
+    def menu_names(self, count):
+        from ezflash2.addgame import NAME_TABLE, NAME_TABLE_END
+        recs = gaps._records(bytes(self.image[NAME_TABLE:NAME_TABLE_END]))
+        return [r[2:].decode('ascii', 'replace') for r in recs[:count]]
+
     def read_sram(self, progress=None):
         return bytes(self.sram)
 

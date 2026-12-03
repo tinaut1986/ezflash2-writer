@@ -66,6 +66,21 @@ def snapshot_from_image(image, blocks, out_dir, label, sram=None):
     return out
 
 
+def snapshot_of(blocks, out_dir, label, sram=None):
+    """Like snapshot(), from blocks already read twice and compared ({block: bytes}); optionally the SRAM."""
+    out = _new_folder(out_dir)
+    manifest = {'label': label, 'blocks': []}
+    for b in sorted(blocks):
+        name = f'block_{b:04X}.bin'
+        (out / name).write_bytes(blocks[b])
+        manifest['blocks'].append({'block': b, 'offset': b * ERASE, 'file': name})
+    if sram is not None:
+        (out / 'sram.bin').write_bytes(sram)
+        manifest['sram'] = 'sram.bin'
+    (out / 'instantanea.json').write_text(json.dumps(manifest, indent=2))
+    return out
+
+
 def list_snapshots(snap_dir):
     """Snapshot folders made by this app, oldest first (the timestamp is in the name)."""
     d = pathlib.Path(snap_dir)

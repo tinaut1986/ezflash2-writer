@@ -153,14 +153,27 @@ def plan_add(read, items, game, pw_off):
     if not fits:
         return None
     _, k, gap = min(fits)
+    return plan_into(read, items, k, game, pw_off)
+
+
+def plan_into(read, items, k, game, pw_off, keep_save=False):
+    """Put a prepared game in the place of item k (a gap, or a game being replaced): the game at the start
+    of it, a gap with what is left of the space and of its save units. The saves of later games stay where
+    they are. Item k's save area is cleared for the new game, unless keep_save. If item k is the last one,
+    nothing is left after the game: it becomes the last item."""
+    gap = items[k]
+    size, need_units = len(game.image), game.image[0xBA]
     units = _save_units(read, gap)
+    if size > gap.size or need_units > units:
+        raise AddGameError(tr('«{name}» no cabe en ese sitio.', name=game.name))
+    last = k == len(items) - 1
     recs, entries = _tables(read, items, pw_off)
-    left = gap.size - size
+    left = 0 if last else gap.size - size
     from .addgame import placed_image                 # FLASH1M: its save position goes into its code
     img = bytearray(placed_image(game, sum(_save_units(read, x) for x in items[1:k])))
-    img[0xBA:0xBC] = (need_units if left else units).to_bytes(2, 'little')   # a full fit keeps all its saves
+    img[0xBA:0xBC] = (need_units if left or last else units).to_bytes(2, 'little')   # a full fit keeps all
     img[0xBD] = (-sum(img[0xA0:0xBD]) - 0x19) & 0xFF
-    img[0xBE] = 0xCE                                  # a gap is never the last item
+    img[0xBE] = 0xCF if last else 0xCE                # a gap is never the last item
     p = Plan(offset=gap.offset, gap_left=left)
     p.patches[gap.offset] = bytes(img)
     g = k - 1
@@ -172,8 +185,8 @@ def plan_add(read, items, game, pw_off):
         new_entries.insert(g + 1, b'\0' * 8)
     _put_tables(p, new_recs, new_entries, len(entries), pw_off)
     save_off = sum(_save_units(read, x) for x in items[1:k]) * SAVE_UNIT
-    keep_units = need_units if left else units
-    if keep_units:
+    keep_units = need_units if left or last else units
+    if keep_units and not keep_save:
         p.sram_clear = (save_off, keep_units * SAVE_UNIT)
     return p
 

@@ -16,8 +16,8 @@ import usb.util
 
 from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
 from PySide6.QtCore import QRectF
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath,
-                           QPalette, QPixmap)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
+                           QPalette, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu,
     QInputDialog, QMessageBox, QSizePolicy, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
@@ -33,14 +33,15 @@ from .flash import FlashError
 from . import remove, settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, items_from_image
-from . import gamedb, gaps, journal, original, own_loader, saves, theme, winusb_driver
+from . import gamedb, gaps, journal, original, own_loader, reorder, saves, theme, winusb_driver
 from .info_panel import GameInfo, InfoPanel
 from .flash import ERASE
 from .paths import documents_dir, downloads_dir
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II
 # jobs that write to an EZ-Flash II: each is noted in journal.py while it runs (MainWindow.write_label)
-WRITE_JOBS = ('add', 'remove', 'compact', 'save_import', 'loader', 'restore', 'restore_backup')
+WRITE_JOBS = ('add', 'remove', 'compact', 'save_import', 'loader', 'restore', 'restore_backup', 'rename', 'move',
+              'replace')
 
 STATE_TEXT = {
     'absent': ('Grabador no conectado', 'Conecta el grabador EZ-Writer por USB.', '#7a7f87'),
@@ -495,6 +496,68 @@ class Worker(QObject):
         finally:
             c.close()
 
+    def _edit_start(self, c, snap_dir, full, index, title):
+        """What every list edit does first: the optional full backup, the own loader if the setting asks for
+        it, then a check that item `index` is still `title`. Returns the list."""
+        if full:
+            self._full_backup(c, snap_dir)
+        self._install_own_loader(c, snap_dir)
+        items = c.items()
+        if not 1 <= index < len(items) or items[index].title != title:
+            raise BackupError(tr('La lista de la tarjeta ha cambiado; vuelve a leerla.'))
+        return items
+
+    def job_rename(self, arg):
+        index, title, name, snap_dir, full = arg
+        c = self._open_for_write()
+        try:
+            items = self._edit_start(c, snap_dir, full, index, title)
+            p = reorder.plan_rename(c.read, items, index, name, addgame.password_table(c))
+            snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de renombrar {name}', name=title))
+            gaps.apply(c, p, progress=self._prog)
+            return {'title': title, 'name': reorder.clean_name(name), 'snapshot': snap}
+        finally:
+            c.close()
+
+    def job_move(self, arg):
+        """Item `index` swaps places with the one above (step -1) or below (+1), with its save and its name."""
+        index, title, step, snap_dir, full = arg
+        c = self._open_for_write()
+        try:
+            items = self._edit_start(c, snap_dir, full, index, title)
+            # only the blocks that can change are read (twice), and every item's header
+            image, blocks = reorder.image_for_move(c.read, items, index, step, progress=self._prog)
+            region = len(image)
+            sram = c.read_sram()
+            if sram != c.read_sram():
+                raise BackupError(tr('La SRAM no se ha leído igual dos veces; no se ha escrito nada.'))
+            new, new_sram = reorder.compose_move(image, items, index, step, addgame.password_table(c), sram)
+            changed = remove.changed_blocks(image, new)
+            if not set(changed) <= set(blocks):
+                raise BackupError(tr('La lista resultante no es la esperada; no se hace nada.'))
+            snap = edit.snapshot_from_image(image, changed, snap_dir, tr('antes de mover {name}', name=title),
+                                            sram if new_sram is not None else None)
+            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(changed), path=snap))
+            remove.apply(c, image, remove.RemoveResult(new, region, new_sram, None), progress=self._prog)
+            return {'title': title, 'index': index + step, 'snapshot': snap}
+        finally:
+            c.close()
+
+    def job_replace(self, arg):
+        """Game `index` is replaced by a prepared game that fits in its place (gaps.plan_into)."""
+        index, title, game, keep_save, snap_dir, full = arg
+        c = self._open_for_write()
+        try:
+            items = self._edit_start(c, snap_dir, full, index, title)
+            p = reorder.plan_replace(c.read, items, index, game, addgame.password_table(c), keep_save)
+            snap = edit.snapshot(c, p.blocks(), snap_dir, tr('antes de sustituir {name}', name=title),
+                                 with_sram=p.sram_clear is not None, progress=self._prog)
+            self.log.emit(tr('Instantánea de {n} bloque(s) en {path}', n=len(p.blocks()), path=snap))
+            gaps.apply(c, p, progress=self._prog)
+            return {'title': title, 'name': game.name, 'index': index, 'gap': p.gap_left, 'snapshot': snap}
+        finally:
+            c.close()
+
     def job_compact(self, arg):
         """Close every free gap by moving the games after it (and their saves) towards the start."""
         snap_dir, full = arg
@@ -900,7 +963,25 @@ class MainWindow(QMainWindow):
         self.save_export_btn = QPushButton(tr('Exportar partida…'), clicked=self.export_save)
         self.save_import_btn = QPushButton(tr('Importar partida…'), clicked=self.import_save)
         self.remove_btn = QPushButton(tr('Quitar…'), objectName='danger', clicked=self.remove_selected)
-        self.sel_buttons = (self.export_btn, self.save_export_btn, self.save_import_btn, self.remove_btn)
+        # reorder: ▲ ▼ move the selected row (also Ctrl+Up / Ctrl+Down); "Cambiar" renames or replaces it
+        self.up_btn = QPushButton('▲', clicked=lambda: self.move_selected(-1))
+        self.up_btn.setToolTip(tr('Subir en la lista (Ctrl+↑)'))
+        self.down_btn = QPushButton('▼', clicked=lambda: self.move_selected(+1))
+        self.down_btn.setToolTip(tr('Bajar en la lista (Ctrl+↓)'))
+        for b in (self.up_btn, self.down_btn):
+            b.setFixedWidth(b.fontMetrics().horizontalAdvance('▲') + 28)
+        QShortcut(QKeySequence('Ctrl+Up'), self, lambda: self.move_selected(-1))
+        QShortcut(QKeySequence('Ctrl+Down'), self, lambda: self.move_selected(+1))
+        change = QMenu(self)
+        self.rename_act = change.addAction(tr('Renombrar…'), self.rename_selected)
+        self.rename_act.setToolTip(tr('Cambia el nombre que sale en el menú de la GBA'))
+        self.replace_act = change.addAction(tr('Sustituir por otro juego…'), self.replace_selected)
+        self.replace_act.setToolTip(tr('Pone otro juego del mismo tamaño o menor en su sitio'))
+        change.setToolTipsVisible(True)
+        self.change_btn = QPushButton(tr('Cambiar'))
+        self.change_btn.setMenu(change)
+        self.sel_buttons = (self.up_btn, self.down_btn, self.change_btn, self.export_btn, self.save_export_btn,
+                            self.save_import_btn, self.remove_btn)
         for b in self.sel_buttons:
             sel.addWidget(b)
         sel_row.setMinimumHeight(self.remove_btn.sizeHint().height())
@@ -1040,7 +1121,9 @@ class MainWindow(QMainWindow):
                 show.add(self.export_btn)
             elif it.is_gap:
                 text = f'<b>{tr("Hueco libre")}</b> · {human(it.size)}'
+                show |= {self.up_btn, self.down_btn}
             else:
+                show |= {self.up_btn, self.down_btn, self.change_btn}
                 text = (f'<b>{html.escape(self.game_name(r))}</b> · {html.escape(it.title)} {html.escape(it.code)}'
                         f' · {human(it.size)}')
                 if it.save_units:
@@ -1052,6 +1135,16 @@ class MainWindow(QMainWindow):
         for b in self.sel_buttons:
             b.setVisible(b in show)
             b.setEnabled(ready)
+        if len(rows) == 1:
+            self.up_btn.setEnabled(ready and self.can_move(rows[0], -1))
+            self.down_btn.setEnabled(ready and self.can_move(rows[0], +1))
+
+    def can_move(self, r, step):
+        try:
+            reorder.move_span(self.items, r, step)
+            return True
+        except AddGameError:
+            return False
 
     def show_state(self, st):
         changed = st != self.state
@@ -1146,6 +1239,12 @@ class MainWindow(QMainWindow):
             return tr('quitar «{name}»', name=arg[1])
         if job == 'save_import':
             return tr('importar la partida de «{name}»', name=arg[1])
+        if job == 'rename':
+            return tr('renombrar «{name}»', name=arg[1])
+        if job == 'move':
+            return tr('mover «{name}»', name=arg[1])
+        if job == 'replace':
+            return tr('sustituir «{old}» por «{name}»', old=arg[1], name=arg[2].name)
         return {'compact': tr('compactar'), 'loader': tr('actualizar el cargador'),
                 'restore': tr('restaurar una instantánea'),
                 'restore_backup': tr('restaurar una copia completa')}.get(job)
@@ -1281,6 +1380,9 @@ class MainWindow(QMainWindow):
             self.sram, self.save_states = None, {}      # filled by the 'saves' job that follows
             self.original = result.get('original')
             self.fill_table()
+            row, self.select_after_scan = getattr(self, 'select_after_scan', None), None
+            if row is not None and row < len(self.items):
+                self.select_from_bar(row)
             if self.original:
                 o = self.original
                 self.cart_title.setText(tr('Cartucho original'))
@@ -1323,7 +1425,7 @@ class MainWindow(QMainWindow):
                 self.append_log(tr('Exportado {path}', path=p))
             if result:
                 self.done_box(tr('Exportación hecha'), '\n'.join(str(p) for p in result), result[0].parent)
-        if job in ('add', 'remove', 'compact', 'save_import', 'loader', 'restore_backup'):   # only after a successful edit; failures keep everything
+        if job in ('add', 'remove', 'compact', 'save_import', 'loader', 'restore_backup', 'rename', 'move', 'replace'):   # only after a successful edit; failures keep everything
             gone = edit.prune_snapshots(self.snap_dir(), self.snap_keep())
             if gone:
                 self.append_log(tr('Borradas {n} instantánea(s) antiguas (se conservan las {keep} últimas).',
@@ -1349,6 +1451,23 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, tr('Juego quitado'),
                                     tr('«{name}» ya no está en la lista. Todo verificado.', name=result['title'])
                                     + '\n\n' + tr('Instantánea previa: {path}', path=result['snapshot']))
+            self.scan()
+            return
+        elif job in ('rename', 'move', 'replace'):
+            if job == 'rename':
+                self.append_log(tr('«{old}» ahora se llama «{name}» en el menú.', old=result['title'],
+                                   name=result['name']))
+            elif job == 'move':
+                self.append_log(tr('«{name}» movido; instantánea previa en {path}.', name=result['title'],
+                                   path=result['snapshot']))
+            else:
+                msg = tr('«{old}» sustituido por «{name}» y verificado.', old=result['title'], name=result['name'])
+                if result['gap']:
+                    msg += ' ' + tr('Quedan {size} libres detrás.', size=human(result['gap']))
+                self.append_log(msg)
+                QMessageBox.information(self, tr('Juego sustituido'), msg + '\n\n'
+                                        + tr('Instantánea previa: {path}', path=result['snapshot']))
+            self.select_after_scan = result.get('index')
             self.scan()
             return
         elif job == 'loader':
@@ -1738,6 +1857,13 @@ class MainWindow(QMainWindow):
         a = menu.addAction(tr('Importar partida…'), self.import_save)
         a.setEnabled(ready and game is not None)
         menu.addSeparator()
+        for text, b, slot in ((tr('Subir'), self.up_btn, lambda: self.move_selected(-1)),
+                              (tr('Bajar'), self.down_btn, lambda: self.move_selected(+1))):
+            menu.addAction(text, slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
+        for a in (self.rename_act, self.replace_act):
+            menu.addAction(a.text(), a.trigger).setEnabled(self.change_btn.isVisibleTo(self)
+                                                           and self.change_btn.isEnabled())
+        menu.addSeparator()
         for b, slot in ((self.export_btn, self.export), (self.remove_btn, self.remove_selected)):
             menu.addAction(b.text(), slot).setEnabled(b.isVisibleTo(self) and b.isEnabled())
         menu.exec(self.table.viewport().mapToGlobal(pos))
@@ -1919,6 +2045,95 @@ class MainWindow(QMainWindow):
             pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
             self.append_log(tr('Quitando «{name}»…', name=name))
             self.start('remove', (r, it.title, self.snap_dir(), self.full_backup()), progress=True)
+
+    def move_selected(self, step):
+        r = self.selected_row()
+        if r is None or not (self.state == 'warm' and self.idle()) or not self.can_move(r, step) or self.original:
+            return
+        it = self.items[r]
+        name = self.game_name(r) if not it.is_gap else tr('Hueco libre')
+        self.append_log(tr('Moviendo «{name}» {where}…', name=name,
+                           where=tr('hacia arriba') if step < 0 else tr('hacia abajo')))
+        pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+        self.start('move', (r, it.title, step, self.snap_dir(), self.full_backup()), progress=True)
+
+    def rename_selected(self):
+        r = self.selected_row()
+        if r is None or r == 0 or self.items[r].is_gap:
+            return
+        it = self.items[r]
+        name, ok = QInputDialog.getText(self, tr('Renombrar'),
+                                        tr('Nombre en el menú de la GBA (hasta 30 letras sin acentos):'),
+                                        text=self.game_name(r))
+        if not ok or reorder.clean_name(name) == self.game_name(r):
+            return
+        if not reorder.clean_name(name):
+            QMessageBox.warning(self, tr('Renombrar'), tr('El nombre está vacío (solo valen letras sin acentos, '
+                                                          'números y signos básicos).'))
+            return
+        pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+        self.append_log(tr('Renombrando «{old}» a «{name}»…', old=self.game_name(r), name=reorder.clean_name(name)))
+        self.start('rename', (r, it.title, name, self.snap_dir(), self.full_backup()), progress=True)
+
+    def replace_selected(self):
+        r = self.selected_row()
+        if r is None or r == 0 or self.items[r].is_gap:
+            return
+        it = self.items[r]
+        old = self.game_name(r)
+        path, _ = QFileDialog.getOpenFileName(self, tr('Juego que sustituye a «{name}»', name=old), self.last_dir(),
+                                              tr('ROM de GBA') + ' (*.gba *.agb *.bin);;' + tr('Todos los archivos')
+                                              + ' (*)')
+        if not path:
+            return
+        self.settings.setValue('last_dir', str(pathlib.Path(path).parent))
+        from .add_dialog import Candidate
+        try:
+            cand = Candidate(path, self.gameinfo.db)
+        except OSError as e:
+            QMessageBox.warning(self, tr('Sustituir'), str(e))
+            return
+        if cand.error:
+            QMessageBox.warning(self, tr('Sustituir'), cand.error)
+            return
+        name, ok = QInputDialog.getText(self, tr('Sustituir'), tr('Nombre en el menú de la GBA:'), text=cand.name)
+        if not ok:
+            return
+        cand.name = name
+        game = cand.prepared()
+        if len(game.image) > it.size:
+            QMessageBox.warning(self, tr('Sustituir'), tr('«{name}» ocupa {need} y el sitio de «{old}» es de {have}: '
+                                                          'tiene que ser igual o más pequeño.', name=game.name,
+                                                          old=old, need=human(len(game.image)), have=human(it.size)))
+            return
+        keep_save = False
+        units = game.image[0xBA]
+        if units and it.save_units:
+            if game.code == it.code:
+                ask = tr('Es el mismo juego ({code}). ¿Conservar la partida de «{old}»?', code=game.code, old=old)
+                default = QMessageBox.Yes
+            else:
+                ask = tr('¿Conservar la partida de «{old}» para «{name}»? Normalmente no: es de otro juego y se '
+                         'empieza con la partida vacía.', old=old, name=game.name)
+                default = QMessageBox.No
+            ans = QMessageBox.question(self, tr('Sustituir'), ask,
+                                       QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, default)
+            if ans == QMessageBox.Cancel:
+                return
+            keep_save = ans == QMessageBox.Yes
+        left = it.size - len(game.image)
+        msg = tr('«{old}» ({size}) se sustituirá por «{name}» ({new}).', old=old, size=human(it.size),
+                 name=game.name, new=human(len(game.image)))
+        if left and r < len(self.items) - 1:
+            msg += ' ' + tr('Los {left} que sobran quedarán como hueco libre.', left=human(left))
+        msg += '\n\n' + (tr('La partida se conserva.') if keep_save else
+                          tr('La partida de «{old}» se borra.', old=old) if it.save_units else '')
+        msg += '\n\n' + tr('Antes se guarda una instantánea de lo que cambia. ¿Seguir?')
+        if QMessageBox.question(self, tr('Sustituir juego'), msg) != QMessageBox.Yes:
+            return
+        pathlib.Path(self.snap_dir()).mkdir(parents=True, exist_ok=True)
+        self.append_log(tr('Sustituyendo «{old}» por «{name}»…', old=old, name=game.name))
+        self.start('replace', (r, it.title, game, keep_save, self.snap_dir(), self.full_backup()), progress=True)
 
     def update_loader(self):
         msg = (tr('Se grabará en la tarjeta el menú de la GBA que trae esta versión de la app, en el mismo sitio '

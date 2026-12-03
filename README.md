@@ -54,6 +54,10 @@ firmware can still be used if you have a copy (Settings > Advanced).
     (FLASH, FLASH512, FLASH1M and EEPROM libraries; EEPROM_V111 is not supported).
 - **Remove a game**: its space becomes a free gap that the next game that fits will use. **Tools > Compact**
   moves the games together so the free space ends up at the end; their saves move with them.
+- **Reorder, rename, replace**: ▲ ▼ (or Ctrl+Up / Ctrl+Down) move the selected game up or down the list with
+  its save and its name; **Change > Rename** sets its name in the GBA menu; **Change > Replace with another
+  game** puts a game of the same size or smaller in its place (what is left becomes a free gap), keeping the
+  save if you say so (offered when it is the same game).
 - **Export / import a game's save** (`.sav`) from the row under the usage bar or the right-click menu.
   **Tools > Export all saves** writes every game's `.sav` and the whole SRAM at once.
 - **Export a game's ROM**, and a **full backup** of the cart (32 MB and the 256 KiB of saves, read twice and
@@ -257,7 +261,7 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
     `about_dialog.py`, `update_dialog.py`, `theme.py`;
   - writer and cart: `usbdev.py` (writer, sessions, bus commands), `firmware.py` (extract/upload), `cart.py`
     (detection, item list, SRAM), `flash.py`, `contacts.py`, `rtc.py`, `original.py`;
-  - editing the cart: `addgame.py`, `remove.py`, `gaps.py`, `edit.py` (snapshots), `savepatch.py`, `saves.py`,
+  - editing the cart: `addgame.py`, `remove.py`, `gaps.py`, `reorder.py`, `edit.py` (snapshots), `savepatch.py`, `saves.py`,
     `own_loader.py`, `backup.py`, `rompatch.py`;
   - the rest: `gamedb.py` (libretro), `updater.py`, `paths.py`, `i18n.py` + `locale/`.
 - `firmware/` - open writer firmware; `loader/` - GBA menu, free-gap stub and save-patch routines.
@@ -265,7 +269,7 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
   (`driver/`), icons, Linux desktop file and udev rule.
 - `tests/` - pytest, offline (`python -m pytest tests`; `.github/workflows/tests.yml` runs them on every push):
   `test_cart_edits.py` (adding, removing, gaps, compaction, snapshots, own loader on a made-up cart from
-  `cartsim.py`), `test_saves.py`, `test_updater.py`, `test_rompatch.py`, `test_i18n.py`; with real data only:
+  `cartsim.py`), `test_reorder.py`, `test_journal.py`, `test_saves.py`, `test_updater.py`, `test_rompatch.py`, `test_i18n.py`; with real data only:
   `test_gaps.py`, `test_remove.py`, `test_own_loader.py`, `test_savepatch.py` (`--cart cart.bin`) and
   `test_save_patch_roms.py` (`--roms folder`).
 - `tools/` - build scripts (`build_loader.py`, `build_lang.py`, `build_font.py`, `build_gap_stub.py`,

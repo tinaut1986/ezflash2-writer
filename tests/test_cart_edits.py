@@ -343,6 +343,20 @@ def test_restore_backup_can_be_cancelled_while_comparing(full_cart, tmp_path):
     assert bytes(full_cart.image) == edited and not (tmp_path / 'snaps').exists()
 
 
+def test_two_snapshots_in_the_same_second(full_cart, tmp_path, monkeypatch):
+    import datetime
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.datetime(2026, 12, 3, 13, 42, 39)
+    monkeypatch.setattr(edit.datetime, 'datetime', Clock)
+    a = edit.snapshot(full_cart, [0], tmp_path, 'uno')
+    b = edit.snapshot_from_image(bytes(full_cart.image), [1], tmp_path, 'dos')
+    assert (a.name[-6:], b.name[-8:]) == ('134239', '134239-2')
+    assert edit.list_snapshots(tmp_path) == [a, b]
+
+
 def test_old_snapshots_are_pruned(tmp_path, monkeypatch):
     for k in range(4):
         (tmp_path / f'ezflash2-instantanea-2026-12-0{k + 1}_120000').mkdir()

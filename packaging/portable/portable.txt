@@ -1,0 +1,16 @@
+EZ-Flash II Writer - portable copy / copia portable
+
+This file makes the app keep everything in this folder: settings.ini, data\ (firmware copies, game
+database) and, unless you choose another folder in Settings, backups\ (snapshots and backups).
+Nothing is written to the registry or to your user profile. Delete this file to use the usual places.
+
+The USB driver is the one thing that is not portable: Windows installs it for the whole PC. Install it
+from the app (Install USB driver...); remove it with "Remove USB driver.cmd".
+
+Este archivo hace que la app lo guarde todo en esta carpeta: settings.ini, data\ (copias del firmware,
+base de datos de juegos) y, salvo que elijas otra carpeta en Ajustes, backups\ (instantaneas y copias).
+No se escribe nada en el registro ni en tu perfil de usuario. Borra este archivo para usar los sitios
+de siempre.
+
+El driver USB es lo unico que no es portable: Windows lo instala para todo el PC. Instalalo desde la
+app (Instalar driver USB...); quitalo con "Remove USB driver.cmd".

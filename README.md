@@ -151,6 +151,13 @@ Download the package for your system from [Releases](https://github.com/tinaut19
   `0547:2131` (just plugged in, no firmware) and `0548:1005` (after the app loads its firmware). If that step
   was skipped, **Install USB driver…** in the app does the same. Updates never ask again; uninstalling offers
   to remove the driver.
+- **Windows, portable**: `EZFlash2Writer-X.Y.Z-win-x64-portable.zip`. Unzip it anywhere (a USB stick too) and
+  run `EZFlash2Writer.exe`. Its `portable.txt` makes the app keep everything in that folder: `settings.ini`,
+  `data\` and, unless another folder is chosen in Settings, `backups\` for snapshots and backups; nothing goes
+  to the registry or the user profile. The USB driver is still installed for the whole PC: **Install USB
+  driver…** in the app (once per PC, administrator rights), and `Remove USB driver.cmd` takes it away. To
+  update (the app tells you when there is a new version), unzip it to a new folder and move `settings.ini`,
+  `data\` and `backups\` into it; unzipping over the old folder can leave stale files in `_internal\`.
 - **Linux** (x86-64): `EZFlash2Writer-X.Y.Z-linux-x86_64.AppImage`; `chmod +x` it and run it. To use the writer
   without root, install the udev rule once
   ([`packaging/linux/60-ezflash2-writer.rules`](packaging/linux/60-ezflash2-writer.rules)):
@@ -161,9 +168,9 @@ Download the package for your system from [Releases](https://github.com/tinaut19
 The Windows build is the one tested with the hardware. The Linux and macOS builds are made the same way but
 have not been tried with the writer yet: reports are welcome.
 
-**Updates** (Settings > Updates): the app checks GitHub at start-up and every 6 hours. On Windows and with the
-AppImage it downloads the new version and installs it when you click *Restart and install*; on macOS it tells
-you and opens the release page. Beta versions are optional.
+**Updates** (Settings > Updates): the app checks GitHub at start-up and every 6 hours. With the Windows
+installer and the AppImage it downloads the new version and installs it when you click *Restart and install*;
+on macOS and in the portable copy it tells you and opens the release page. Beta versions are optional.
 
 ## Using it
 
@@ -224,6 +231,7 @@ GitHub Release.
 | Package | Built with |
 |---|---|
 | Windows installer | PyInstaller (`packaging/ezflash2.spec`) + Inno Setup (`packaging/installer.iss`), with libwdi's wdi-simple (`packaging/driver/`) |
+| Windows portable ZIP | The same program folder, the driver script and `packaging/portable/` |
 | Linux AppImage | PyInstaller + appimagetool (`packaging/linux/`) |
 | macOS `.dmg` (arm64, x64) | PyInstaller (`.app`) + hdiutil |
 
@@ -279,7 +287,7 @@ reconnects with its new identity. The USB protocol, as far as it is known, is in
   - the rest: `gamedb.py` (libretro), `updater.py`, `paths.py`, `i18n.py` + `locale/`.
 - `firmware/` - open writer firmware; `loader/` - GBA menu, free-gap stub and save-patch routines.
 - `packaging/` - PyInstaller spec, Inno Setup script, the Windows driver script and the wdi-simple build
-  (`driver/`), icons, Linux desktop file and udev rule.
+  (`driver/`), the portable ZIP's extra files (`portable/`), icons, Linux desktop file and udev rule.
 - `tests/` - pytest, offline (`python -m pytest tests`; `.github/workflows/tests.yml` runs them on every push):
   `test_cart_edits.py` (adding, removing, gaps, compaction, snapshots, own loader on a made-up cart from
   `cartsim.py`), `test_reorder.py`, `test_draft.py`, `test_journal.py`, `test_saves.py`, `test_updater.py`, `test_rompatch.py`, `test_i18n.py`; with real data only:

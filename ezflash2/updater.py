@@ -5,7 +5,8 @@ unmerged release/* branch is a beta (pre-release). The app looks at the releases
 - Windows (installer) downloads the new setup and, when the user says so, runs it with /SILENT: the setup
   closes the app, installs over it and starts it again.
 - Linux AppImage downloads the new AppImage and puts it in place of the running one ($APPIMAGE).
-- macOS (unsigned) and anything run from source only say a new version exists and open its page.
+- macOS (unsigned), the portable Windows ZIP and anything run from source only say a new version exists and
+  open its page (a portable copy is not replaced by the installer, which would install it elsewhere).
 
 Release notes: docs/release-notes/vX.Y.Z.md (English) and vX.Y.Z.<lang>.md, read from main on GitHub (so a
 translation can be fixed after publishing), then from the tag (a beta not merged yet), then the English block
@@ -22,7 +23,7 @@ import sys
 import tempfile
 import urllib.request
 
-from . import __version__
+from . import __version__, paths
 
 REPO = 'tinaut1986/ezflash2-writer'
 API = f'https://api.github.com/repos/{REPO}/releases?per_page=30'
@@ -45,7 +46,7 @@ def frozen():
 
 def can_install():
     """True where the app can replace itself: the Windows installer build and the Linux AppImage."""
-    if not frozen():
+    if not frozen() or paths.portable():
         return False
     return sys.platform == 'win32' or (sys.platform.startswith('linux') and bool(os.environ.get('APPIMAGE')))
 

@@ -126,6 +126,20 @@ jobs:
             $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
           }
           iscc /DVersion=$env:VERSION packaging\installer.iss
+      - name: Portable ZIP
+        # The same program folder as the installer, plus the driver script and packaging/portable: its
+        # portable.txt makes the app keep settings and data in its own folder (ezflash2/paths.py).
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $dir = 'build\portable\EZFlash2Writer'
+          New-Item -ItemType Directory -Force "$dir\driver" | Out-Null
+          Copy-Item -Recurse dist\EZFlash2Writer\* $dir
+          Copy-Item packaging\driver\wdi-simple.exe, packaging\driver\ezdriver.ps1 "$dir\driver"
+          Copy-Item packaging\portable\* $dir
+          Copy-Item LICENSE "$dir\LICENSE.txt"
+          Copy-Item THIRD-PARTY-NOTICES.md $dir
+          Compress-Archive -Path $dir -DestinationPath "dist\EZFlash2Writer-$env:VERSION-win-x64-portable.zip"
 
       # --- Linux: AppImage ---
       - name: AppImage
@@ -161,6 +175,7 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*.exe
+            dist/*.zip
             dist/*.AppImage
             dist/*.dmg
 
@@ -204,11 +219,11 @@ jobs:
             fi
             echo "## Downloads"
             echo
-            echo "- Windows: [EZFlash2Writer-${V}-win-x64-setup.exe](${BASE}/EZFlash2Writer-${V}-win-x64-setup.exe) (installs the USB driver)"
+            echo "- Windows: [EZFlash2Writer-${V}-win-x64-setup.exe](${BASE}/EZFlash2Writer-${V}-win-x64-setup.exe) (installs the USB driver), or [portable ZIP](${BASE}/EZFlash2Writer-${V}-win-x64-portable.zip) (unzip and run; keeps everything in its folder)"
             echo "- Linux: [EZFlash2Writer-${V}-linux-x86_64.AppImage](${BASE}/EZFlash2Writer-${V}-linux-x86_64.AppImage) (USB access: see the README for the udev rule)"
             echo "- macOS (unsigned, untested): [Apple Silicon](${BASE}/EZFlash2Writer-${V}-mac-arm64.dmg), [Intel](${BASE}/EZFlash2Writer-${V}-mac-x64.dmg)"
             echo
-            echo "Windows and the Linux AppImage update themselves from these releases. macOS only tells you a new version exists."
+            echo "The Windows installer and the Linux AppImage update themselves from these releases. macOS and the portable ZIP only tell you a new version exists."
             echo
             echo "## Changelog"
             echo

@@ -14,7 +14,7 @@ from collections import deque
 import usb.core
 import usb.util
 
-from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QSettings, QUrl
+from PySide6.QtCore import Qt, QObject, QThread, Signal, Slot, QTimer, QUrl
 from PySide6.QtCore import QEvent, QRectF
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
                            QDrag, QPalette, QPixmap, QShortcut)
@@ -36,6 +36,7 @@ from .cart import EZCart, MIB, Item, size_name
 from . import draft as drafts, gamedb, gaps, journal, original, own_loader, saves, theme, winusb_driver
 from . import save as cartsave
 from .info_panel import GameInfo, InfoPanel
+from . import paths
 from .paths import documents_dir, downloads_dir
 
 CART_BYTES = 32 * MIB  # 256 Mbit EZ-Flash II; a bigger cart's size comes with the scan (cart.count_pages)
@@ -750,7 +751,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f'EZ-Flash II Writer {__version__}')
         self.resize(900, 620)
-        self.settings = QSettings('EZFlash2Writer', 'app')
+        self.settings = paths.settings()
         self.busy = False
         self.job = None
         self._queued = None
@@ -2549,7 +2550,7 @@ APP_ICON = pathlib.Path(__file__).resolve().parent / 'icon.png'
 
 def main():
     from .i18n import set_language
-    set_language(settings_dialog.get(QSettings('EZFlash2Writer', 'app'), 'language'))
+    set_language(settings_dialog.get(paths.settings(), 'language'))
     if sys.platform == 'win32':
         # its own taskbar identity: otherwise Windows groups the window with python(w).exe and its icon
         try:
@@ -2573,7 +2574,7 @@ def main():
     server = QLocalServer()
     server.listen(server_name)
     app.setWindowIcon(QIcon(str(APP_ICON)))
-    s = QSettings('EZFlash2Writer', 'app')
+    s = paths.settings()
     theme.apply(app, settings_dialog.get(s, 'theme'), settings_dialog.get(s, 'accent'))
     w = MainWindow()
     # "Automático" follows the system's light/dark mode while the app is open

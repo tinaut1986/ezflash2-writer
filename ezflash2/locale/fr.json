@@ -275,7 +275,7 @@
   "No se ha podido instalar el driver USB (código {code}).": "Le pilote USB n'a pas pu être installé (code {code}).",
   "Buscar actualizaciones al iniciar (y cada 6 horas)": "Rechercher les mises à jour au démarrage (et toutes les 6 heures)",
   "Recibir también las versiones beta": "Recevoir aussi les versions bêta",
-  "En Windows (instalador) y Linux (AppImage) la versión nueva se descarga sola y se instala al pulsar «Reiniciar e instalar». En macOS solo se avisa y se abre su página.": "Sous Windows (installateur) et Linux (AppImage), la nouvelle version se télécharge toute seule et s'installe en cliquant sur « Redémarrer et installer ». Sous macOS, vous êtes seulement prévenu et sa page s'ouvre.",
+  "En Windows (instalador) y Linux (AppImage) la versión nueva se descarga sola y se instala al pulsar «Reiniciar e instalar». En macOS y en la copia portable de Windows solo se avisa y se abre su página.": "Sous Windows (installateur) et Linux (AppImage), la nouvelle version se télécharge toute seule et s'installe en cliquant sur « Redémarrer et installer ». Sous macOS et dans la copie portable pour Windows, vous êtes seulement prévenu et sa page s'ouvre.",
   "estable": "stable",
   "beta": "bêta",
   "desde el código fuente": "depuis le code source",

@@ -1,4 +1,4 @@
-"""Settings window (modal). Values live in QSettings('EZFlash2Writer', 'app')."""
+"""Settings window (modal). Values live in paths.settings() (QSettings; settings.ini in a portable copy)."""
 import pathlib
 
 from PySide6.QtCore import QSettings, Qt
@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, CHANNEL, firmware, theme
-from .paths import documents_dir, downloads_dir
+from . import paths
+from .paths import downloads_dir
 from .i18n import LANGUAGES, tr
 DEFAULTS = {
     'language': 'es',
@@ -28,7 +29,7 @@ DEFAULTS = {
 
 
 def default_snap_dir():
-    return str(documents_dir() / 'EZFlash2Writer')
+    return str(paths.default_snap_dir())
 
 
 def get(settings, key):
@@ -156,7 +157,8 @@ class SettingsDialog(QDialog):
         now = QPushButton(tr('Buscar ahora'), clicked=self._check_now)
         f.addRow('', _left(now))
         f.addRow('', _hint(tr('En Windows (instalador) y Linux (AppImage) la versión nueva se descarga sola y se '
-                              'instala al pulsar «Reiniciar e instalar». En macOS solo se avisa y se abre su página.')))
+                              'instala al pulsar «Reiniciar e instalar». En macOS y en la copia portable de Windows solo se avisa '
+                              'y se abre su página.')))
         return w
 
     def _check_now(self):

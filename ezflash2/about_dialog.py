@@ -12,6 +12,10 @@ from .i18n import tr
 
 AUTHOR = 'Tinaut1986'
 PROJECT = 'https://github.com/tinaut1986/ezflash2-writer'
+ISSUES = PROJECT + '/issues/new'
+# the shared Discord server of the owner's projects: an invite to #welcome and one that opens #bug-reports
+DISCORD = 'https://discord.gg/WHzTK4CCxG'
+DISCORD_BUGS = 'https://discord.gg/ckujDh2XED'
 ICON = pathlib.Path(__file__).resolve().parent / 'icon.png'
 
 

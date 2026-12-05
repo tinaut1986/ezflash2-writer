@@ -195,6 +195,10 @@ Snapshots and backups go to `Documents/EZFlash2Writer` (Settings > General).
 | A game does not start from the GBA menu and the menu says *Did not open* | Read the cart in the app and use **Update the loader**; if it keeps happening, open an issue with the code it shows. |
 | A save does not appear in the game | Check that the game's save type was adapted (the *Save* column when adding it) and that the save was imported into that game's row. |
 
+Still stuck, or something else went wrong? Ask in the **#help** forum of the [Discord server](https://discord.gg/WHzTK4CCxG)
+(shared with my other projects; pick the *EZ-Flash II Writer* tag) or [open an issue](https://github.com/tinaut1986/ezflash2-writer/issues/new).
+The app's **Help** menu has both links.
+
 ## From source
 
 Python 3.10 or later:

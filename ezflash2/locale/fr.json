@@ -583,5 +583,8 @@
   "Espacio para juegos en la tarjeta": "Espace pour les jeux sur la cartouche",
   "Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a EZClient pero no se ha probado en una tarjeta real; haz una copia completa antes de grabar.": "Cartouche de {size} : l'écriture au-delà des 32 premiers MB suit EZClient mais n'a pas été testée sur une vraie cartouche ; faites une copie complète avant d'écrire.",
   "El cargador propio solo ve los primeros 32 MB de la tarjeta y la lista pasaría de ahí: los juegos del final no saldrían en su menú. Para usar más espacio la tarjeta necesita el EZLoader original. No se ha escrito nada.": "Le chargeur intégré ne voit que les 32 premiers MB de la cartouche et la liste irait au-delà : les derniers jeux n'apparaîtraient pas dans son menu. Pour utiliser plus d'espace, la cartouche a besoin de l'EZLoader d'origine. Rien n'a été écrit.",
-  "Ayuda": "Aide"
+  "Ayuda": "Aide",
+  "Servidor de Discord": "Serveur Discord",
+  "Informar de un problema en GitHub": "Signaler un problème sur GitHub",
+  "Informar de un problema en Discord": "Signaler un problème sur Discord"
 }

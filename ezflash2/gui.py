@@ -1037,19 +1037,24 @@ class MainWindow(QMainWindow):
         settings.setShortcut(QKeySequence(QKeySequence.StandardKey.Preferences))
         about = QAction(tr('Acerca de'), self, triggered=self.about)
         about.setMenuRole(QAction.MenuRole.AboutRole)
-        if sys.platform == 'darwin':
-            # the macOS menu bar shows menus only, never bare actions: in a menu, the roles move both items
-            # into the application menu (EZ-Flash II Writer > Settings…, Cmd+,)
-            from .about_dialog import PROJECT
-            menu = self.menuBar().addMenu(tr('Ayuda'))
-            menu.addAction(settings)
-            menu.addAction(about)
-            # something that stays in Help, so the menu is not left empty
-            menu.addAction(QAction(tr('Página del proyecto'), self,
-                                   triggered=lambda: QDesktopServices.openUrl(QUrl(PROJECT))))
-        else:
+        from .about_dialog import DISCORD, DISCORD_BUGS, ISSUES, PROJECT
+
+        def link(text, url):
+            return QAction(text, self, triggered=lambda: QDesktopServices.openUrl(QUrl(url)))
+        if sys.platform != 'darwin':
             self.menuBar().addAction(settings)
-            self.menuBar().addAction(about)
+        help_menu = self.menuBar().addMenu(tr('Ayuda'))
+        help_menu.addAction(link(tr('Página del proyecto'), PROJECT))
+        help_menu.addAction(link(tr('Servidor de Discord'), DISCORD))
+        help_menu.addSeparator()
+        help_menu.addAction(link(tr('Informar de un problema en GitHub'), ISSUES))
+        help_menu.addAction(link(tr('Informar de un problema en Discord'), DISCORD_BUGS))
+        help_menu.addSeparator()
+        if sys.platform == 'darwin':
+            # the macOS menu bar shows menus only, never bare actions: the roles move Settings and About from
+            # this menu into the application menu (EZ-Flash II Writer > Settings…, Cmd+,)
+            help_menu.addAction(settings)
+        help_menu.addAction(about)
         self.update_buttons()
 
     @staticmethod

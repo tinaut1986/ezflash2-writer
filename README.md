@@ -191,7 +191,7 @@ Snapshots and backups go to `Documents/EZFlash2Writer` (Settings > General).
 | *No driver* (Windows) | **Install USB driver…** and accept the administrator prompt. If it fails, the message shows the end of `driver\ezdriver.log` in the app's folder. |
 | *The writer is not answering* | Unplug it, wait a few seconds, plug it in again. |
 | *The writer is busy* | Another program (or another copy of this app) holds it: close it. |
-| The cart reads wrong or the contact test fails | Clean the cart's contacts and the writer's slot with isopropyl alcohol. |
+| The cart reads wrong or the contact test fails | Clean the cart's contacts with isopropyl alcohol and let them dry. Don't put liquid in the writer's slot: if it still fails, check that the slot's pins are straight and make full contact. |
 | A game does not start from the GBA menu and the menu says *Did not open* | Read the cart in the app and use **Update the loader**; if it keeps happening, open an issue with the code it shows. |
 | A save does not appear in the game | Check that the game's save type was adapted (the *Save* column when adding it) and that the save was imported into that game's row. |
 

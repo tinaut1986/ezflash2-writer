@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
 from . import __version__, CHANNEL, firmware, theme
 from . import paths
 from .paths import downloads_dir
-from .i18n import LANGUAGES, tr
+from .i18n import LANGUAGES, system_language, tr
 DEFAULTS = {
-    'language': 'es',
+    'language': None,           # not set yet: the system's language (i18n.system_language)
     'auto_read': True,          # read the cart by itself when one goes in or comes out
     'online_info': False,       # box art and game data from libretro (gamedb.py): asks the network, so opt-in
     'theme': 'system',          # system | dark | light (theme.py)
@@ -35,6 +35,8 @@ def default_snap_dir():
 def get(settings, key):
     if key == 'snap_dir':
         return settings.value('snap_dir', default_snap_dir())
+    if key == 'language':
+        return settings.value('language', None) or system_language()
     v = settings.value(key, DEFAULTS[key])
     d = DEFAULTS[key]
     if isinstance(d, bool):

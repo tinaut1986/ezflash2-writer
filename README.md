@@ -110,7 +110,8 @@ An original cart's dump is checked against No-Intro.
 
 **App**
 
-- Spanish (default), English, French, German, Italian and Portuguese, in Settings > General.
+- Spanish, English, French, German, Italian and Portuguese, in Settings > General (on macOS: EZ-Flash II Writer >
+  Settings…, Cmd+,). The first start uses the system's language, or English if the app does not have it.
 - Dark and light themes, or the system's (followed live), with a choice of accent colour.
 - Only one window runs at a time: two would fight over the writer, so starting it again brings the open window
   forward.

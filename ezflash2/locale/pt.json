@@ -582,5 +582,6 @@
   "La posición {off} queda fuera de la tarjeta ({size} MB).": "A posição {off} fica fora do cartucho ({size} MB).",
   "Espacio para juegos en la tarjeta": "Espaço para jogos no cartucho",
   "Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a EZClient pero no se ha probado en una tarjeta real; haz una copia completa antes de grabar.": "Cartucho de {size}: a gravação além dos primeiros 32 MB segue o EZClient, mas não foi testada em um cartucho real; faça uma cópia completa antes de gravar.",
-  "El cargador propio solo ve los primeros 32 MB de la tarjeta y la lista pasaría de ahí: los juegos del final no saldrían en su menú. Para usar más espacio la tarjeta necesita el EZLoader original. No se ha escrito nada.": "O loader próprio só vê os primeiros 32 MB do cartucho e a lista passaria disso: os últimos jogos não apareceriam no menu dele. Para usar mais espaço, o cartucho precisa do EZLoader original. Nada foi gravado."
+  "El cargador propio solo ve los primeros 32 MB de la tarjeta y la lista pasaría de ahí: los juegos del final no saldrían en su menú. Para usar más espacio la tarjeta necesita el EZLoader original. No se ha escrito nada.": "O loader próprio só vê os primeiros 32 MB do cartucho e a lista passaria disso: os últimos jogos não apareceriam no menu dele. Para usar mais espaço, o cartucho precisa do EZLoader original. Nada foi gravado.",
+  "Ayuda": "Ajuda"
 }

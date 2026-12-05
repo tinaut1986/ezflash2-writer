@@ -1032,9 +1032,24 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.snap_label = QLabel('', objectName='muted')
         self.statusBar().addWidget(self.snap_label)
-        self.menuBar().addAction(QAction(tr('Ajustes…'), self, triggered=self.open_settings))
+        settings = QAction(tr('Ajustes…'), self, triggered=self.open_settings)
+        settings.setMenuRole(QAction.MenuRole.PreferencesRole)
+        settings.setShortcut(QKeySequence(QKeySequence.StandardKey.Preferences))
         about = QAction(tr('Acerca de'), self, triggered=self.about)
-        self.menuBar().addAction(about)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        if sys.platform == 'darwin':
+            # the macOS menu bar shows menus only, never bare actions: in a menu, the roles move both items
+            # into the application menu (EZ-Flash II Writer > Settings…, Cmd+,)
+            from .about_dialog import PROJECT
+            menu = self.menuBar().addMenu(tr('Ayuda'))
+            menu.addAction(settings)
+            menu.addAction(about)
+            # something that stays in Help, so the menu is not left empty
+            menu.addAction(QAction(tr('Página del proyecto'), self,
+                                   triggered=lambda: QDesktopServices.openUrl(QUrl(PROJECT))))
+        else:
+            self.menuBar().addAction(settings)
+            self.menuBar().addAction(about)
         self.update_buttons()
 
     @staticmethod

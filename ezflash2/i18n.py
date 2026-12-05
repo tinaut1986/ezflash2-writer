@@ -16,6 +16,22 @@ _table = {}
 _lang = 'es'
 
 
+def system_language():
+    """The first of the system's preferred languages that the app has, else English (first start, no setting yet)."""
+    codes = [c for c, _ in LANGUAGES]
+    try:
+        from PySide6.QtCore import QLocale
+        loc = QLocale.system()
+        prefs = list(loc.uiLanguages()) + [loc.name()]
+    except ImportError:
+        prefs = []
+    for p in prefs:
+        code = p.replace('_', '-').split('-')[0].lower()
+        if code in codes:
+            return code
+    return 'en'
+
+
 def current_language():
     return _lang
 

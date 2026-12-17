@@ -53,3 +53,13 @@ def test_known_codes_from_cache(tmp_path, monkeypatch):
         'game (\n\tname "X"\n\tserial "BZME"\n\trom ( name "X.gba" size 1 crc 0 serial "BZME" )\n)\n',
         encoding='utf-8')
     assert gamedb.known_codes() == {'BZME'}
+
+
+def test_detection_log_header_line():
+    from ezflash2.cart import describe_header
+    h = loader('EZLoader', '')[:0x100]
+    line = describe_header(h, h)
+    assert '"EZLoader"' in line and 'code ""' in line and 'logo ok' in line and 'checksum ok' in line
+    bad = bytearray(h)
+    bad[0xBD] ^= 1
+    assert 'checksum BAD' in describe_header(bytes(bad), h) and 'UNSTABLE' in describe_header(bytes(bad), h)

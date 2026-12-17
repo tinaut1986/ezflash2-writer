@@ -52,6 +52,17 @@ def header_sig(w):
     return a
 
 
+def describe_header(h, again):
+    """One line for the detection log: what the header at 0 holds and whether it reads right."""
+    def text(b):
+        return b.split(b'\0')[0].decode('ascii', 'replace')
+    chk = (-sum(h[0xA0:0xBD]) - 0x19) & 0xFF
+    return (f'Detection: header title "{text(h[0xA0:0xAC])}", code "{text(h[0xAC:0xB0])}", '
+            f'maker "{text(h[0xB0:0xB2])}", logo {"ok" if h[4:4 + len(HEADER_LOGO)] == HEADER_LOGO else "BAD"}, '
+            f'checksum {"ok" if chk == h[0xBD] else "BAD"}, 0x96 {"ok" if h[0xB2] == 0x96 else "BAD"}, '
+            f'{"stable" if h == again else "UNSTABLE"}; first bytes {h[:8].hex()}.')
+
+
 def parse_header(off, h):
     """Item from a 0xC0+ byte GBA header in the loader list, or None if there is no header."""
     if h[0xB2] != 0x96:
@@ -130,13 +141,20 @@ class EZCart:
 
     def flash_ids(self):
         """The device-ID words of both chips (AMD autoselect: AA, 55, 90), then back to reading the array.
-        Needs flash commands enabled (register 0x09C40000 = 0x15FF)."""
+        Needs flash commands enabled (register 0x09C40000 = 0x15FF).
+
+        Also keeps, for the detection log, each chip's manufacturer and device words (autoselect words 0
+        and 1) in self.autoselect: {'even': (w0, w1, w0E, w0F), 'odd': (...)}."""
         ids = []
-        for (a, b), reads in zip(CHIPS, ((0x1C, 0x1E), (0x1D, 0x1F))):
+        self.autoselect = {}
+        for name, (a, b), reads, extra in zip(('even', 'odd'), CHIPS, ((0x1C, 0x1E), (0x1D, 0x1F)),
+                                              ((0x00, 0x02), (0x01, 0x03))):
             self._write16(a, 0xAA)
             self._write16(b, 0x55)
             self._write16(a, 0x90)
-            ids += [self._read16(r) for r in reads]
+            got = [self._read16(r) for r in reads]
+            self.autoselect[name] = tuple(self._read16(r) for r in extra) + tuple(got)
+            ids += got
             self._write16(a, 0xF0)
         return tuple(ids)
 
@@ -160,25 +178,43 @@ class EZCart:
         EZ-Flash answers it is still taken for an original when it is a valid header."""
         from .original import identify     # (original imports this module)
         w = self.w
+        self.diag = []
         w.cmd(b'\x05')
+        h = w.read(0, 0x100)
+        self.diag.append(describe_header(h, w.read(0, 0x100)))
         self.original = identify(w)
         if self.original:
+            self.diag.append('Detection: original cart from its header (nothing written).')
             return False                    # the session stays open for the caller's reads
+        self.diag.append('Detection: the header is not a retail game\'s, trying the EZ-Flash detection.')
         w.cmd(b'\x06')
         w.cmd(b'\x05')
         self._reg(0xC4, 0)                  # page 0
         self._reg(0xE2, 0x15FF)             # flash commands on
-        present = self.flash_ids() == EZ_FLASH_IDS
+        ids = self.flash_ids()
+        present = ids == EZ_FLASH_IDS
         self._reg(0xE2, 0xD2FF)             # flash commands off
+        hexs = lambda ws: ' '.join(f'{x:04X}' for x in ws)
+        self.diag.append(f'Detection: flash IDs {hexs(ids)} (an EZ-Flash II answers {hexs(EZ_FLASH_IDS)}); '
+                         f'autoselect words 0, 1, 0E, 0F: even chip {hexs(self.autoselect["even"])}, '
+                         f'odd chip {hexs(self.autoselect["odd"])}; the array holds '
+                         f'{hexs(int.from_bytes(h[i:i + 2], "little") for i in (0x38, 0x3A, 0x3C, 0x3E))} there.')
         w.cmd(b'\x06')
         w.cmd(b'\x05')
         self.select_page(0)
+        after = w.read(0, 0x100)
+        if after != h:
+            self.diag.append('Detection: the header reads differently after the detection: '
+                             + describe_header(after, after))
         if present:
             self.size = PAGE * count_pages(
                 lambda page: b''.join(self.read(page * PAGE + o, 64) for o in SIZE_PROBES))
             self.select_page(0)
+            self.diag.append(f'Detection: EZ-Flash II, {size_name(self.size)}.')
         else:
             self.original = identify(w, strict=False)   # an original that did not look retail enough
+            self.diag.append('Detection: no EZ-Flash answered; '
+                             + ('taken for an original cart.' if self.original else 'nothing recognised.'))
         return present
 
     def close(self):

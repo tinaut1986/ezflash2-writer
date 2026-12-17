@@ -56,7 +56,8 @@ def test(reads=8, cart=None):
     known = c.present or bool(getattr(c, 'original', None))     # an EZ-Flash, or an original cart by its header
     return {'ok': known and stable and not bad and not bad_addr, 'present': known, 'stable': stable,
             'bad_lines': bad, 'bad_addr': bad_addr,
-            'title': data[0][0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace')}
+            'title': data[0][0xA0:0xAC].split(b'\0')[0].decode('ascii', 'replace'),
+            'diag': list(getattr(c, 'diag', []))}
 
 
 def describe(res):

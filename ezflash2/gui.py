@@ -397,8 +397,8 @@ class Worker(QObject):
             if not c.present:
                 if c.original:
                     info = dict(c.original, size=original.rom_size(c.w))
-                    return {'present': False, 'items': [], 'original': info, 'sig': sig}
-                return {'present': False, 'items': [], 'sig': sig}
+                    return {'present': False, 'items': [], 'original': info, 'sig': sig, 'diag': c.diag}
+                return {'present': False, 'items': [], 'sig': sig, 'diag': c.diag}
             items = c.items()
             return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig,
                     'cart_bytes': c.size}
@@ -1423,6 +1423,8 @@ class MainWindow(QMainWindow):
                                    code=o['code'], size=human(o['size'])))
                 self.table.selectRow(0)
             elif not result['present']:
+                for line in result.get('diag', []):
+                    self.append_log(line)
                 self.cart_title.setText(tr('Tarjeta'))
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
@@ -1444,6 +1446,9 @@ class MainWindow(QMainWindow):
             self.saves_read(result)
         elif job == 'contacts':
             msg = contacts.describe(result)
+            if not result['ok']:
+                for line in result.get('diag', []):
+                    self.append_log(line)
             self.append_log(msg)
             (QMessageBox.information if result['ok'] else QMessageBox.warning)(self, tr('Contactos'), msg)
         elif job == 'backup':

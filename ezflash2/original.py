@@ -1,9 +1,12 @@
 """Original (retail) GBA cartridges in the writer: recognise one without writing to it, find the ROM size and
 the save type, read the ROM, read and write the save.
 
-An original cart is recognised from its header alone (Nintendo logo, header checksum, not an EZ-Flash
-loader), before anything is written: the EZ-Flash detection writes to registers at 0x09FE0000 and
-0x09C40000-0x09E20000, which on a cart of up to 16 MB fall in the EEPROM's address range.
+An original cart is recognised from its header alone (Nintendo logo, header checksum, a retail game code and
+maker code, the game code in the No-Intro list when it is cached), before anything is written: the EZ-Flash
+detection writes to registers at 0x09FE0000 and 0x09C40000-0x09E20000, which on a cart of up to 16 MB fall in
+the EEPROM's address range. A header that does not pass gets that detection (a few loose writes, no erase or
+program: harmless to an EEPROM, which needs 73 or 81 bits in a row to store anything) and, if no EZ-Flash
+answers, is taken for an original after all.
 
 Saves live on the /CS2 bus (SRAM and FLASH, 0x0E000000) or in a serial EEPROM; which one a game uses comes
 from the library name in its ROM (SRAM_Vnnn, FLASH_Vnnn, FLASH512_Vnnn, FLASH1M_Vnnn, EEPROM_Vnnn)."""
@@ -25,17 +28,42 @@ class OriginalError(AddGameError):
     pass
 
 
-def identify(w):
+RETAIL_CODE = re.compile(rb'[A-Z0-9]{4}')     # game code at 0xAC, e.g. AXVE
+RETAIL_MAKER = re.compile(rb'[A-Z0-9]{2}')    # maker code at 0xB0, e.g. 01
+
+
+def looks_retail(h, known_codes=None):
+    """True if a valid header (logo and checksum already checked) has what every retail game has: a game
+    code of 4 capitals or digits and a maker code of 2, and, when the No-Intro list is at hand
+    (known_codes, see gamedb.known_codes), a game code that the list knows. A flash cart's loader fails
+    this whatever it is called (the EZLoader has no game code), so the EZ-Flash detection gets to run."""
+    code = bytes(h[0xAC:0xB0])
+    if not RETAIL_CODE.fullmatch(code) or not RETAIL_MAKER.fullmatch(bytes(h[0xB0:0xB2])):
+        return False
+    return known_codes is None or code.decode('ascii') in known_codes
+
+
+def identify(w, strict=True, known_codes=None):
     """Header info of an original cart, or None (an EZ-Flash, no cart, or a header that does not read
-    right). Only reads. The writer must be in a session (command 05)."""
+    right). Only reads. The writer must be in a session (command 05).
+
+    strict (before the EZ-Flash detection, which writes): the header must also look like a retail game's
+    (looks_retail). Not strict (after that detection found no EZ-Flash): any valid header that is not an
+    EZ-Flash loader, so an unusual original still reads as one."""
     h = w.read(0, 0x100)
     if h != w.read(0, 0x100) or h[4:4 + len(HEADER_LOGO)] != HEADER_LOGO:
         return None
     it = parse_header(0, h)
     if it is None or not it.header_ok:
         return None
-    if it.title.startswith('EZLOADER') or own_loader.is_own(it):
+    if it.title.upper().startswith('EZLOADER') or own_loader.is_own(it):
         return None
+    if strict:
+        if known_codes is None:
+            from .gamedb import known_codes as cached
+            known_codes = cached()
+        if not looks_retail(h, known_codes):
+            return None
     return {'title': it.title, 'code': it.code, 'maker': h[0xB0:0xB2].decode('ascii', 'replace'),
             'version': h[0xBC], 'complement': h[0xBD]}
 

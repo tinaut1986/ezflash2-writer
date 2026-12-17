@@ -54,6 +54,25 @@ def _fetch_dat(folder, refresh=False):
     return text
 
 
+_known = (None, None)       # (mtime of the cached list, its codes)
+
+
+def known_codes():
+    """The game codes in the cached No-Intro list, or None when there is no cached list (the game info is
+    off, or was never loaded). Only reads the cache: never goes to the network, whatever the settings,
+    so recognising an original cart reveals nothing."""
+    global _known
+    path = data_dir() / 'gamedb' / 'no-intro.dat'
+    try:
+        mtime = path.stat().st_mtime
+        if _known[0] != mtime:
+            codes = set(re.findall(r'serial "([A-Z0-9]{4})"', path.read_text(encoding='utf-8')))
+            _known = (mtime, codes or None)
+    except OSError:
+        return None
+    return _known[1]
+
+
 _GAME = re.compile(r'^game \($(.*?)^\)$', re.S | re.M)
 _FIELD = re.compile(r'^\t(\w+) "?([^"\n]*?)"?$', re.M)
 _ROM = re.compile(r'rom \((.*?)\)\s*$', re.M)

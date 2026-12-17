@@ -155,7 +155,9 @@ class EZCart:
 
         An original (retail) cart is recognised first from its header, only reading: the detection below
         writes to EZ-Flash registers whose addresses are in an original cart's EEPROM range. Then
-        self.original holds its header info, nothing is written and the result is False."""
+        self.original holds its header info, nothing is written and the result is False. A header that
+        does not look retail (a flash cart's loader, whatever its name) gets the detection, and if no
+        EZ-Flash answers it is still taken for an original when it is a valid header."""
         from .original import identify     # (original imports this module)
         w = self.w
         w.cmd(b'\x05')
@@ -175,6 +177,8 @@ class EZCart:
             self.size = PAGE * count_pages(
                 lambda page: b''.join(self.read(page * PAGE + o, 64) for o in SIZE_PROBES))
             self.select_page(0)
+        else:
+            self.original = identify(w, strict=False)   # an original that did not look retail enough
         return present
 
     def close(self):

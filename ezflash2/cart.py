@@ -215,7 +215,50 @@ class EZCart:
             self.original = identify(w, strict=False)   # an original that did not look retail enough
             self.diag.append('Detection: no EZ-Flash answered; '
                              + ('taken for an original cart.' if self.original else 'nothing recognised.'))
+            if not self.original:
+                self.write_path_check(h)
         return present
+
+    def cfi_check(self):
+        """For the detection log: the CFI query (0x98 at word 0x55, no unlock cycles) that AMD and Intel
+        flash both answer with "QRY" at words 0x10-0x12. With flash commands enabled; back to reading after
+        (AMD F0, Intel FF). Tells whether the chips take any command at all."""
+        self._reg(0xE2, 0x15FF)
+        out = {}
+        for name, base in (('even', 0), ('odd', 1)):
+            self._write16(0xAA + base, 0x98)
+            out[name] = bytes(self._read16(0x20 + base + 2 * k) & 0xFF for k in range(3))
+            self._write16(base, 0xF0)
+            self._write16(base, 0xFF)
+        self.amd_reset()
+        self._reg(0xE2, 0xD2FF)
+        self.diag.append('Detection: CFI query (QRY = the chip takes commands): '
+                         + ', '.join(f'{k} chip {v!r}' for k, v in out.items()) + '.')
+
+    def write_path_check(self, h):
+        """For the detection log, when no EZ-Flash answered but the header at 0 is an EZ-Flash loader's
+        list item: do register writes reach the cart at all? Moves the ROM window (0x09880000, 32 KiB units)
+        to where the list says the next item starts, reads the header there, and puts the window back.
+        Only registers are written, never the flash. If the view does not move, the writes are lost (the
+        writer's /WR pin, a bad contact) rather than the flash chips being of another kind."""
+        self.cfi_check()
+        it = parse_header(0, h)
+        if it is None or it.last or not it.size or it.size % BLOCK:
+            return
+        w = self.w
+        self._reg(0xC4, it.size >> 15)
+        moved = w.read(0, 0x100)
+        w.cmd(b'\x06')
+        w.cmd(b'\x05')
+        self.select_page(0)
+        nxt = parse_header(0, moved)
+        if moved == h:
+            verdict = 'the view did NOT move: register writes do not reach the cart (check the writer\'s /WR pin)'
+        elif nxt is not None:
+            verdict = f'the view moved to the next item, "{nxt.title}" ({nxt.code}): register writes work'
+        else:
+            verdict = 'the view changed but shows no header there'
+        self.diag.append(f'Detection: write check, ROM window set to {it.size >> 15:#x}: {verdict}.')
 
     def close(self):
         try:

@@ -55,11 +55,31 @@ chip IDs, +0x54 command with a reply on pipe 0x0C. Base vtable 0x45C78C; overrid
 | 0x421300 | 0x45C6AC | 1C 20 24 28 2C 30 38 3C 40 44 48 58 |
 | 0x4277F0 | 0x45CAB4 | 1C 20 24 2C 30 38 54 |
 | 0x425100 | 0x45C8F4 | 08 14 1C 20 24 28 2C 30 38 50 54 58 |
-| 0x427100 | 0x45CA44 | ? |
-| 0x4266A0 | 0x45C9D4 | ? |
-| 0x425BB0 | 0x45C964 | ? |
+| 0x427100 | 0x45CA44 | EON (0x1C201C20, 0x1C2A1C2A) |
+| 0x4266A0 | 0x45C9D4 | EON (the other EON IDs) |
+| 0x425BB0 | 0x45C964 | EON (0x1C211C21, 0x1C391C39) |
 
-Because programming happens in the writer's firmware (command 0x02 sub-modes: 0x66 AMD buffer, 0x65/0x69 Intel
-with status 0x70, ...), supporting another family needs: its host side (ID, reset, erase: from the class), its
-sub-mode in our own firmware (firmware/ezwriter.c only has 0x66; the original 8051 firmware is the reference),
-and the same in the simulator.
+## Support in the app (2026-12-19)
+
+| Family | Driver (ezflash2/drivers.py) | Firmware mode | Erase unit | Program unit |
+|---|---|---|---|---|
+| AMD pair (the owner's) | flash.Flasher's own path (`AMD` driver kept for the tests) | 0x66 | 128 KiB | 64 B |
+| EZ2 128M+2M | `AMD1` | 0x68 | 256 KiB (4 x 64 KiB); past 16 MiB the whole upper chip | 64 B |
+| Intel J3 | `Intel` | 0x65 | 256 KiB | 64 B |
+| Sharp | `Sharp` | 0x67 | 256 KiB; last 256 KiB in 8 parameter blocks | 64 B |
+| ST | `ST` | 0x69 + 0x5A | as Sharp | 1 KiB page |
+| EON | `EON`, `EON20`, `EON21` | 0x69 | 256 KiB; boot sectors in 8 steps at the chip ends | 32 KiB (dealt out in quarters, one per chip) |
+| EZLink | - | 1D/1E/0F commands | not supported | |
+
+How it is checked, all without hardware:
+
+- tests/test_chips.py: `chips.identify` makes EZClient's identification reads and writes and gets its IDs.
+- tests/test_drivers.py: each driver sends EZClient's recorded traffic (tools/ezsim/hostrec.py) for reset,
+  every 256 KiB erase unit of a 64 MiB range and programs at several offsets.
+- tests/test_fw_golden.py (EZSIM=1): our firmware's cart writes equal the original firmware's for every family.
+- tests/test_e2e_families.py (EZSIM=1): the app's own code, our firmware in the 8051 emulator and a simulated
+  cart: detect, erase, program, verify and rewrite next to kept data, for every family but EON and EZLink.
+
+EON: the traffic is EZClient's, but where the board puts the data is not known (EZClient deals each 32 KiB out
+in quarters to chips at halfword bits 12-13, and its page mode steps 0x80 halfwords per 1 KiB page), so the
+simulator cannot check the read-back.

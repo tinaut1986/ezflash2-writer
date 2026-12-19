@@ -103,6 +103,21 @@ class Chip:
                     else:
                         log(f'    chip: buffer program aborted with {v:04X}')
                 return
+            if self.mode == 'page':             # ST-type page program: 0x41, words, 0x0E, 0xD0
+                b = self.buf
+                if b['state'] == 'data' and len(b['data']) < self.fam.get('page_words', 32):
+                    b['data'][w] = v
+                elif b['state'] == 'data' and lo == 0x0E:
+                    b['state'] = 'confirm'
+                elif b['state'] == 'confirm' and lo == 0xD0:
+                    for a, d in b['data'].items():
+                        self.program(a, d, None)
+                    log(f'    chip: page program {len(b["data"])} words from {min(b["data"]):X}')
+                    self.mode, self.buf = 'status', None
+                else:
+                    log(f'    chip: page program aborted with {v:04X} ({b["state"]}, {len(b["data"])} words)')
+                    self.mode, self.buf = 'status', None
+                return
             if self.mode == 'prog':
                 self.mode = 'status'
                 self.program(w, v, log)
@@ -126,6 +141,8 @@ class Chip:
                 self.mode = 'prog'
             elif lo == 0x20:
                 self.mode = 'erase'
+            elif lo == 0x41 and self.fam.get('page_words'):
+                self.mode, self.buf = 'page', {'state': 'data', 'data': {}}
             elif lo == 0xE8:
                 self.mode, self.buf = 'wbuf', {'count': None, 'data': {}}
             else:
@@ -184,12 +201,13 @@ FAMILIES = {
 class Cart:
     def __init__(self, fam, image):
         self.fam = fam
+        n = self.n = fam.get('chips', 2)            # chips interleaved halfword by halfword
         img = bytearray(image)
-        even, odd = bytearray(), bytearray()
-        for i in range(0, len(img), 4):
-            even += img[i:i + 2]
-            odd += img[i + 2:i + 4]
-        self.chips = [Chip(fam, even), Chip(fam, odd)]
+        parts = [bytearray() for _ in range(n)]
+        for i in range(0, len(img), 2 * n):
+            for k in range(n):
+                parts[k] += img[i + 2 * k:i + 2 * k + 2]
+        self.chips = [Chip(fam, p) for p in parts]
         self.recent = []
         self.window = 0
         self.flashcmd = False
@@ -199,8 +217,11 @@ class Cart:
         return hw + self.window * PAGE_HW if hw < 0x1000000 else hw
 
     def read(self, hw):
-        p = self.phys(hw) % len(self.chips[0].data)
-        return self.chips[p & 1].read(p >> 1)
+        idmap = self.fam.get('idmap')
+        if idmap is not None and self.chips[0].mode == 'id':
+            return idmap.get(hw, 0x0000)
+        p = self.phys(hw) % (self.n * len(self.chips[0].data) // 2)
+        return self.chips[p % self.n].read(p // self.n)
 
     def write(self, hw, v, log):
         self.recent = (self.recent + [(hw, v)])[-6:]
@@ -216,8 +237,8 @@ class Cart:
             self.recent = []
             return
         if self.fam['cmd'] != 'none' and (self.flashcmd or self.fam['cmd'] == 'intel'):
-            p = self.phys(hw) % len(self.chips[0].data)
-            self.chips[p & 1].write(p >> 1, v, log)
+            p = self.phys(hw) % (self.n * len(self.chips[0].data) // 2)
+            self.chips[p % self.n].write(p // self.n, v, log)
 
 
 class Writer:

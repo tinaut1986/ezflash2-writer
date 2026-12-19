@@ -14,14 +14,17 @@ CLASSES = {0x1212: 0x45C814, 0x1010C0C: 0x45C814, 0x18188989: 0x45C884, 0x171789
            0x201C1C20: 0x45C6AC}
 
 
-def setup(exe, hexfile, fam, image, log):
-    cart = ezsim.Cart(ezsim.FAMILIES[fam], image)
+def setup(exe, hexfile, fam, image, log, ctor=None):
+    cart = ezsim.Cart(ezsim.FAMILIES[fam] if isinstance(fam, str) else fam, image)
     fw = FirmwareWriter(cart, log, hexfile)
     emu = EZEmu(exe, fw, log)
     dev = emu.alloc(0x3460)
-    emu.w32(dev, 0x45C78C)
-    ov = emu.alloc(0x20)
-    emu.w32(dev + 0x3438, ov)
+    if ctor:
+        emu.call(ctor, this=dev)                             # the class's own constructor
+    else:
+        emu.w32(dev, 0x45C78C)
+    if not emu.u32(dev + 0x3438):
+        emu.w32(dev + 0x3438, emu.alloc(0x20))
     hp = emu.alloc(4)
     emu.call(0x422830, this=dev, args=[hp])
     return cart, fw, emu, dev, hp

@@ -31,6 +31,7 @@ KNOWN = {
     '??2@YAPAXI@Z': (1, False), '??3@YAXPAX@Z': (1, False), 'malloc': (1, False), 'free': (1, False),
     'memset': (3, False), 'memcpy': (3, False),
     'MFC42.DLL#823': (1, False), 'MFC42.DLL#825': (1, False),      # operator new / delete
+    'MFC42.DLL#540': (0, True), 'MFC42.DLL#800': (0, True),        # CString() / ~CString() (thiscall)
 }
 
 
@@ -45,6 +46,7 @@ class EZEmu:
         self.uc = uc = Uc(UC_ARCH_X86, UC_MODE_32)
         uc.mem_map(self.base, size)
         uc.mem_write(self.base, img[:size])
+        uc.mem_map(0, 0x1000)                       # fs:[0] (SEH chain) with a zero FS base
         uc.mem_map(STUBS, 0x10000)
         uc.mem_map(HEAP, 0x1000000)
         uc.mem_map(STACK, 0x100000)
@@ -130,6 +132,13 @@ class EZEmu:
 
     def imp_CreateEventA(self, *a):
         return 0x5678
+
+    def imp_MFC42_DLL_540(self):        # CString::CString(): this -> empty string
+        this = self.uc.reg_read(UC_X86_REG_ECX)
+        empty = self.alloc(16)
+        self.w32(empty, 1)                                  # refs, length, alloc, then the text
+        self.w32(this, empty + 12)
+        return this
 
     def imp_MFC42_DLL_823(self, n):     # operator new
         return self.alloc(n)

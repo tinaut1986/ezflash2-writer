@@ -107,9 +107,22 @@ def password_table(cart):
     t = cart.read(PW_PTR_TABLE, 64)
     magic = int.from_bytes(t[0x10:0x14], 'little')
     ptr = int.from_bytes(t[0x14:0x18], 'little')
-    if magic != PW_MAGIC or not 0x08000000 <= ptr < 0x08000000 + 0x18000:
+    if magic == PW_MAGIC and 0x08000000 <= ptr < 0x08000000 + 0x18000:
+        return ptr - 0x08000000
+    # Other EZLoader builds keep the magic/pointer pair elsewhere (Clementis's: magic at 0x7220): look for
+    # it in the loader, and take it only if there is exactly one.
+    loader = cart.read(0, 0x18000)
+    m = PW_MAGIC.to_bytes(4, 'little')
+    found = set()
+    i = loader.find(m)
+    while i >= 0:
+        ptr = int.from_bytes(loader[i + 4:i + 8], 'little')
+        if i % 4 == 0 and 0x08000000 <= ptr < 0x08000000 + 0x18000:
+            found.add(ptr - 0x08000000)
+        i = loader.find(m, i + 1)
+    if len(found) != 1:
         raise AddGameError(tr('No reconozco la tabla de contraseñas de este EZLoader.'))
-    return ptr - 0x08000000
+    return found.pop()
 
 
 @dataclass

@@ -388,3 +388,15 @@ def test_own_loader_takes_the_ezloaders_place(nor_flash):
     assert bytes(c.image[it[1].offset:]) == before[it[1].offset:]
     assert own_loader.is_current(c.read, new[0])
     assert addgame.password_table(c) is None
+
+
+def test_password_table_of_another_ezloader_build(full_cart):
+    """Some EZLoader builds keep the magic/pointer pair elsewhere (Clementis's cart: magic at 0x7220)."""
+    from ezflash2.addgame import PW_PTR_TABLE, password_table
+    if password_table(full_cart) is None:
+        return                                  # the own loader has no password table
+    img = bytearray(full_cart.image)
+    pair = bytes(img[PW_PTR_TABLE + 0x10:PW_PTR_TABLE + 0x18])
+    img[PW_PTR_TABLE + 0x10:PW_PTR_TABLE + 0x18] = b'\xff' * 8
+    img[0x7220:0x7228] = pair
+    assert password_table(FakeCart(bytes(img))) == EZ_PW

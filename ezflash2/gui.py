@@ -401,7 +401,7 @@ class Worker(QObject):
                 return {'present': False, 'items': [], 'sig': sig, 'diag': c.diag}
             items = c.items()
             return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig,
-                    'cart_bytes': c.size}
+                    'cart_bytes': c.size, 'diag': c.diag[-1:] if c.driver else []}
 
     def job_saves(self, sig):
         """The whole SRAM, for the list's save column and the battery check; only shown, never written back.
@@ -1437,6 +1437,8 @@ class MainWindow(QMainWindow):
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
                                             'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
             else:
+                for line in result.get('diag', []):     # the flash family, when it is not the usual AMD pair
+                    self.append_log(line)
                 self.cart_title.setText('EZ-Flash II · ' + size_name(self.cart_bytes))
                 if self.cart_bytes > CART_BYTES:
                     self.append_log(tr('Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a '

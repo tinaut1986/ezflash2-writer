@@ -32,7 +32,7 @@ class Chip:
             return f['id'].get(w & 0xFF, 0x0000)
         if self.mode == 'cfi':
             return f.get('cfi', {}).get(w & 0xFF, 0x0000)
-        if self.mode == 'status':
+        if self.mode in ('status', 'wbuf'):
             return 0x0080
         return self.word(w)
 
@@ -88,6 +88,21 @@ class Chip:
             log(f'    chip: AMD write {v:04X} at word {w:X} ignored (state {self.cycle}, mode {self.mode})')
             self.cycle = []
         else:                                   # Intel / Sharp command set
+            if self.mode == 'wbuf':             # write to buffer: count, data words, D0
+                b = self.buf
+                if b['count'] is None:
+                    b['count'] = (v & 0xFF) + 1
+                elif len(b['data']) < b['count']:
+                    b['data'][w] = v
+                else:
+                    self.mode, self.buf = 'status', None
+                    if lo == 0xD0:
+                        for a, d in b['data'].items():
+                            self.program(a, d, None)
+                        log(f'    chip: buffer program {len(b["data"])} words from {min(b["data"]):X}')
+                    else:
+                        log(f'    chip: buffer program aborted with {v:04X}')
+                return
             if self.mode == 'prog':
                 self.mode = 'status'
                 self.program(w, v, log)
@@ -111,6 +126,8 @@ class Chip:
                 self.mode = 'prog'
             elif lo == 0x20:
                 self.mode = 'erase'
+            elif lo == 0xE8:
+                self.mode, self.buf = 'wbuf', {'count': None, 'data': {}}
             else:
                 log(f'    chip: Intel command {lo:02X} at word {w:X}')
 

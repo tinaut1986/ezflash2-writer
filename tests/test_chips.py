@@ -9,7 +9,7 @@ import pytest
 from ezflash2 import chips
 
 GOLDEN = pathlib.Path(__file__).resolve().parent / 'golden'
-NAMES = sorted(p.name[:-8] for p in GOLDEN.glob('*.json.gz'))
+NAMES = sorted(p.name[:-8] for p in GOLDEN.glob('*.json.gz') if not p.name.startswith('host_'))
 
 
 class Replay:

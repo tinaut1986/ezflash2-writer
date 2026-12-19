@@ -35,3 +35,31 @@ cart: AMD command set, device words `0x2212 0x2200`).
 To do: finish `0x423830` (all ID paths and how each value is built), name each class's command set (erase,
 program, status polling) from its vtable, model each family in the simulator, record EZClient doing
 read / erase / program / saves on each, then implement and compare.
+
+## Emulator (tools/ezsim/ezemu.py)
+
+EZClient's own code runs in unicorn (x86) with every import stubbed and DeviceIoControl wired to the simulated
+writer: no window, no driver, no hardware. `tools/ezsim/idtest.py` runs the identification (0x423830) on each
+simulated family: amd -> 0x1212, intel128 -> 0x18188989, intel64 -> 0x17178989 (matches the switch above).
+
+Device class interface (vtable slots, from the classes' overrides): +0x1C flash reset, +0x20 program
+(address, data, length: sends command 0x02 with the class's sub-mode, then the data in bulk; the writer firmware
+does the actual programming), +0x24 wrapper of +0x20, +0x2C erase block, +0x30 wrapper of +0x2C, +0x38 read the
+chip IDs, +0x54 command with a reply on pipe 0x0C. Base vtable 0x45C78C; overrides per class:
+
+| Class (ctor) | vtable | Overridden slots |
+|---|---|---|
+| 0x424810 | 0x45C814 | 1C 20 24 2C 30 38 54 (the owner's AMD cart) |
+| 0x4219D0 | 0x45C71C | 04 08 1C 20 24 2C 30 34 38 3C 40 44 48 50 5C |
+| 0x424C60 | 0x45C884 | 08 14 1C 20 24 28 2C 30 38 50 54 58 (Intel) |
+| 0x421300 | 0x45C6AC | 1C 20 24 28 2C 30 38 3C 40 44 48 58 |
+| 0x4277F0 | 0x45CAB4 | 1C 20 24 2C 30 38 54 |
+| 0x425100 | 0x45C8F4 | 08 14 1C 20 24 28 2C 30 38 50 54 58 |
+| 0x427100 | 0x45CA44 | ? |
+| 0x4266A0 | 0x45C9D4 | ? |
+| 0x425BB0 | 0x45C964 | ? |
+
+Because programming happens in the writer's firmware (command 0x02 sub-modes: 0x66 AMD buffer, 0x65/0x69 Intel
+with status 0x70, ...), supporting another family needs: its host side (ID, reset, erase: from the class), its
+sub-mode in our own firmware (firmware/ezwriter.c only has 0x66; the original 8051 firmware is the reference),
+and the same in the simulator.

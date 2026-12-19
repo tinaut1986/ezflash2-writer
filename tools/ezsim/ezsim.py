@@ -182,8 +182,6 @@ class Cart:
         return hw + self.window * PAGE_HW if hw < 0x1000000 else hw
 
     def read(self, hw):
-        if hw >= 0x800000:                  # past 16 MB of halfwords: registers area, read as 0
-            return 0
         p = self.phys(hw) % len(self.chips[0].data)
         return self.chips[p & 1].read(p >> 1)
 
@@ -199,8 +197,6 @@ class Cart:
             if reg == 0xE20000:
                 self.flashcmd = val == 0x15FF
             self.recent = []
-            return
-        if hw >= 0x800000:
             return
         if self.fam['cmd'] != 'none' and (self.flashcmd or self.fam['cmd'] == 'intel'):
             p = self.phys(hw) % len(self.chips[0].data)

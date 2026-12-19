@@ -1,5 +1,10 @@
 """Flash erase/program on the EZ-Flash II (AMD command set, two chips). See docs/protocol.md.
 
+Carts of the other flash families (cart.driver, set by EZCart.open from EZClient's identification) go through
+ezflash2.drivers, which sends what EZClient sends for them. Their erase units are bigger than the 128 KiB
+blocks the rest of the app works in (256 KiB, or a whole 16 MiB chip): erase_block keeps the rest of the
+unit by reading it first and programming it back.
+
 Every write is verified by reading back. Bit-only changes (1 -> 0) can be programmed without an erase.
 """
 import time
@@ -18,10 +23,30 @@ class FlashError(Exception):
     pass
 
 
+class _Bus:
+    """What ezflash2.drivers needs from the cart: bus writes and reads, the command and data pipes."""
+
+    def __init__(self, cart):
+        self.c = cart
+
+    def w16(self, hw, v):
+        self.c._write16(hw, v)
+
+    def r16(self, hw):
+        return self.c._read16(hw)
+
+    def cmd(self, b):
+        self.c.w.cmd(b, settle=0)
+
+    def data(self, b):
+        self.c.w.dev.write(EP_DATA_OUT, b, timeout=30000)
+
+
 class Flasher:
     def __init__(self, cart):
         self.c = cart
         self.w = cart.w
+        self.drv = getattr(cart, 'driver', None)
 
     # bus helpers --------------------------------------------------------------------------------
     def _w16(self, hw, value):
@@ -34,6 +59,9 @@ class Flasher:
 
     def write_mode(self):
         self.c._reg(0xE2, 0x15FF)
+        if self.drv:
+            self.drv.reset()
+            return
         self.c.amd_reset()
         self.c.amd_reset()
 
@@ -53,12 +81,17 @@ class Flasher:
         return off % PAGE
 
     def read_mode(self):
-        self.c.amd_reset()
+        if self.drv:
+            self.drv.reset()
+        else:
+            self.c.amd_reset()
         self.c._reg(0xE2, 0xD2FF)
 
     # operations (call write_mode() first, read_mode() before reading) ---------------------------
     def erase_block(self, block, timeout=15.0):
         """Erase 128 KiB block `block` on both chips; waits until it reads FFFF."""
+        if self.drv:
+            return self._erase_unit(block, timeout)
         local = self._window(block * ERASE, ERASE) // ERASE
         if self.w.open_fw:
             t = time.time()
@@ -86,6 +119,8 @@ class Flasher:
         """Program data (multiple of 64 bytes) at byte offset off (64-byte aligned), firmware mode 0x66."""
         if off % PACKET or len(data) % PACKET or not data:
             raise ValueError('program() needs 64-byte aligned offset and length')
+        if self.drv:
+            return self._program_drv(off, data)
         if off // PAGE != (off + len(data) - 1) // PAGE:      # one page at a time
             cut = (off // PAGE + 1) * PAGE
             self.program(off, data[:cut - off])
@@ -101,6 +136,61 @@ class Flasher:
         self.w.dev.write(EP_DATA_OUT, data, timeout=30000)
         if not self.w.open_fw:      # the open firmware finishes the last buffer before the next command
             time.sleep(0.02)
+
+
+    # other flash families (ezflash2.drivers) ----------------------------------------------------
+    def _erase_unit(self, block, timeout):
+        """Erase the driver's erase unit holding 128 KiB block `block`; what else the unit holds is read
+        first (twice, it must read the same) and programmed back."""
+        t = time.time()
+        off = block * ERASE
+        local = self._window(off, ERASE)
+        base = off - local
+        start, size = self.drv.erase_span(local)
+        keep = []
+        self.read_mode()
+        for a in range(base + start, base + start + size, 0x8000):
+            if off <= a < off + ERASE:
+                continue
+            piece = self.c.read(a, 0x8000)
+            if piece != b'\xff' * 0x8000:
+                if piece != self.c.read(a, 0x8000):
+                    raise FlashError(tr('La posición {off} no se lee igual dos veces; no se borra nada.',
+                                        off=f'0x{a:07X}'))
+                keep.append((a, piece))
+        self._window(off, ERASE)
+        self.write_mode()
+        try:
+            self.drv.erase(local)
+        except Exception as e:
+            raise FlashError(tr('El borrado del bloque {block} no terminó en {s} s.', block=f'0x{block:X}',
+                                s=f'{timeout:.0f}')) from e
+        for a, piece in keep:
+            self._program_drv(a, piece)
+        return time.time() - t
+
+    def _program_drv(self, off, data):
+        """Program through the driver, in its units (64 bytes; 1 KiB pages on ST; 32 KiB on EON) and at most
+        32 KiB at a time like EZClient. A unit only partly covered is filled with what the flash holds now,
+        so no cell is asked to go from 0 back to 1."""
+        unit = self.drv.program_align
+        a = off // unit * unit
+        z = (off + len(data) + unit - 1) // unit * unit
+        if (a, z) != (off, off + len(data)):
+            self.read_mode()
+            cur = bytearray(self.c.read(a, z - a))
+            cur[off - a:off - a + len(data)] = data
+            data, off = bytes(cur), a
+            self.write_mode()
+        step = max(unit, 0x8000)
+        for o in range(0, len(data), step):
+            piece = data[o:o + step]
+            local = self._window(off + o, len(piece))
+            try:
+                self.drv.program(local, piece)
+                self.drv.wait_ready()
+            except Exception as e:
+                raise FlashError(tr('La grabación en {addr} no terminó.', addr=f'0x{off + o:07X}')) from e
 
 
 def cart_size(cart):

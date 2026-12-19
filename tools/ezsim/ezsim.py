@@ -185,7 +185,7 @@ class Chip:
 
 FAMILIES = {
     # the owner's cart (EZ2 256M): two AMD-type chips, IDs read at words 0x0E/0x0F
-    'amd': {'cmd': 'amd', 'unlock': (0x555, 0x2AA), 'block_words': 0x10000,
+    'amd': {'cmd': 'amd', 'unlock': (0x555, 0x2AA), 'block_words': 0x8000,     # 64 KiB sectors: 128 KiB over 2
             'id': {0: 0x0001, 1: 0x227E, 0x0E: 0x2212, 0x0F: 0x2200},
             'cfi': {0x10: 0x51, 0x11: 0x52, 0x12: 0x59}},
     # Intel StrataFlash J3 (28F640J3 = 0x17, 28F128J3 = 0x18): no unlock cycles, 0x90 at any address

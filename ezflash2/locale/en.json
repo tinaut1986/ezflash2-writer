@@ -587,5 +587,7 @@
   "Ayuda": "Help",
   "Servidor de Discord": "Discord server",
   "Informar de un problema en GitHub": "Report a problem on GitHub",
-  "Informar de un problema en Discord": "Report a problem on Discord"
+  "Informar de un problema en Discord": "Report a problem on Discord",
+  "La posición {off} no se lee igual dos veces; no se borra nada.": "Offset {off} does not read the same twice; nothing is erased.",
+  "La grabación en {addr} no terminó.": "Writing at {addr} did not finish."
 }

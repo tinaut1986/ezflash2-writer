@@ -71,6 +71,7 @@ def run(drv, op):
             drv.program_align = 1
             Driver_program(drv, off, DATA, n)
             return
+        drv.program_align = 0x40               # EZClient sends any size; the app keeps to whole pages
         drv.program(off, DATA[:n])
 
 

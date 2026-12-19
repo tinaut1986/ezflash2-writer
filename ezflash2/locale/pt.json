@@ -587,5 +587,7 @@
   "Ayuda": "Ajuda",
   "Servidor de Discord": "Servidor do Discord",
   "Informar de un problema en GitHub": "Relatar um problema no GitHub",
-  "Informar de un problema en Discord": "Relatar um problema no Discord"
+  "Informar de un problema en Discord": "Relatar um problema no Discord",
+  "La posición {off} no se lee igual dos veces; no se borra nada.": "A posição {off} não se lê igual duas vezes; nada é apagado.",
+  "La grabación en {addr} no terminó.": "A gravação em {addr} não terminou."
 }

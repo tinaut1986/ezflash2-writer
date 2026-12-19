@@ -111,11 +111,18 @@ def count_pages(probe):
     return 2 if probe(2) == base else 4
 
 
+def _bus(cart):
+    from .flash import _Bus
+    return _Bus(cart)
+
+
 class EZCart:
     def __init__(self, writer=None):
         self.w = writer or Writer()
         self.page = None
         self.original = None
+        self.driver = None          # ezflash2.drivers driver for a cart of another flash family
+        self.flash_id = None        # EZClient's ID of the flash (chips.identify), when it was needed
         self.size = PAGE            # bytes of flash, from open(): 32, 64 or 128 MiB
 
     # --- low level ----------------------------------------------------------------
@@ -193,6 +200,8 @@ class EZCart:
         self._reg(0xE2, 0x15FF)             # flash commands on
         ids = self.flash_ids()
         present = ids == EZ_FLASH_IDS
+        if not present:
+            present = self.other_family()
         self._reg(0xE2, 0xD2FF)             # flash commands off
         hexs = lambda ws: ' '.join(f'{x:04X}' for x in ws)
         self.diag.append(f'Detection: flash IDs {hexs(ids)} (an EZ-Flash II answers {hexs(EZ_FLASH_IDS)}); '
@@ -210,7 +219,9 @@ class EZCart:
             self.size = PAGE * count_pages(
                 lambda page: b''.join(self.read(page * PAGE + o, 64) for o in SIZE_PROBES))
             self.select_page(0)
-            self.diag.append(f'Detection: EZ-Flash II, {size_name(self.size)}.')
+            self.diag.append(f'Detection: EZ-Flash II, {size_name(self.size)}'
+                             + (f', flash family {self.driver.family} (ID {self.flash_id:08X}).' if self.driver
+                                else '.'))
         else:
             self.original = identify(w, strict=False)   # an original that did not look retail enough
             self.diag.append('Detection: no EZ-Flash answered; '
@@ -218,6 +229,32 @@ class EZCart:
             if not self.original:
                 self.write_path_check(h)
         return present
+
+    def other_family(self):
+        """With flash commands on: EZClient's own identification (chips.identify), for the carts whose flash
+        is not the AMD pair. Sets self.driver if the ID belongs to a family the app can write. Only ID
+        commands: nothing is erased or programmed. The chips are left reading their array."""
+        from . import chips, drivers
+        trace = []
+
+        def r16(hw):
+            v = self._read16(hw)
+            trace.append(f'{hw:X}={v:04X}')
+            return v
+        self.flash_id = chips.identify(self._write16, r16)
+        fam, desc = chips.family(self.flash_id)
+        self.driver = drivers.for_id(self.flash_id, _bus(self))
+        self.diag.append(f'Detection: EZClient identification: ID {self.flash_id:08X}'
+                         + (f' = {fam} ({desc})' if fam else ' (unknown)')
+                         + '; reads ' + ' '.join(trace) + '.')
+        if self.driver:
+            self.driver.reset()
+        else:
+            self.amd_reset()
+            for hw in range(8):
+                self._write16(hw, 0xFF)
+            self.amd_reset()
+        return self.driver is not None
 
     # The flash identification EZClient 3.26 runs on an Ezw-0 writer (0x423830 and the routines after it),
     # in its order, recorded through the cart simulator. Only ID commands (Intel FF/90, AMD AA-55-90/F0):
@@ -311,7 +348,10 @@ class EZCart:
         """Make 32 MB page `page` (0-3) visible at 0x08000000."""
         self._reg(0xC4, page * (PAGE >> 15))
         self._reg(0xE2, 0x15FF)
-        self.amd_reset()
+        if self.driver:
+            self.driver.reset()
+        else:
+            self.amd_reset()
         self._reg(0xE2, 0xD2FF)
         self.page = page
 

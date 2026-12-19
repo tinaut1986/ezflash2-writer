@@ -248,6 +248,7 @@ class ST(FourChip):
     family = 'st'
     mode = 0x69
     flag = 0x5A
+    program_align = 0x400   # the firmware programs whole 1 KiB pages (16 packets) in this mode
     reset_banks = (0,)
 
     def reset_extra(self):
@@ -280,6 +281,7 @@ class EON(Driver):
             for c in range(4):
                 self.w(base + c * 0x1000, 0xFF)
         _board_reg(self.w, 0xD20000, 0xE2FF)
+        self.prepared = False           # EZClient's reset clears it: the next program sets 0x150000 again
 
     def status_ok(self):
         for c in range(4):

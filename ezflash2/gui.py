@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, contacts, firmware, usbdev
 from .i18n import tr
-from . import edit
+from . import edit, logfile
 from .addgame import SRAM_UNITS, AddGameError
 from .backup import BackupError, backup, export_items
 from .flash import FlashError
@@ -776,6 +776,7 @@ class MainWindow(QMainWindow):
         self.worker.progress.connect(self.on_progress)
         self.worker.finished.connect(self.on_finished)
         self.worker.failed.connect(self.on_failed)
+        self.logfile = None
         self.worker.log.connect(self.append_log)
         self.thread.start()
 
@@ -864,6 +865,7 @@ class MainWindow(QMainWindow):
         tools.addSeparator()
         tools.addAction(tr('Abrir la carpeta de instantáneas'),
                         lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.snap_dir()))))
+        tools.addAction(tr('Abrir la carpeta de registros'), self.open_log_dir)
         self.tools_btn = QPushButton(tr('Herramientas'))
         self.tools_btn.setMenu(tools)
         self.add_btn = QPushButton(tr('Añadir juegos…'), objectName='primary', clicked=self.add_game)
@@ -1096,6 +1098,12 @@ class MainWindow(QMainWindow):
 
     def append_log(self, text):
         self.log.appendPlainText(text.rstrip())
+        if self.logfile is None:
+            self.logfile = logfile.LogFile(self.log_dir(), f'EZ-Flash II Writer {__version__} ({sys.platform})')
+        self.logfile.append(text)
+
+    def log_dir(self):
+        return pathlib.Path(self.snap_dir()) / 'logs'
 
     def update_buttons(self):
         ready = self.state == 'warm' and self.idle()   # the 1.5 s state poll must not blink the buttons
@@ -2115,6 +2123,11 @@ class MainWindow(QMainWindow):
             if dlg.language_changed:
                 QMessageBox.information(self, tr('Idioma'), tr('El idioma cambiará la próxima vez que abras la app.'))
             self.update_buttons()
+
+    def open_log_dir(self):
+        d = self.log_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
 
     def snap_dir(self):
         return settings_dialog.get(self.settings, 'snap_dir')

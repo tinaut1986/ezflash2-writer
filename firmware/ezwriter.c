@@ -16,7 +16,8 @@
  *     chip is still busy), and the wait has a deadline instead of hanging the writer.
  *   - The bus is only parked (OUTC = 0x5F) outside sessions when nothing is running, so a read
  *     stream no longer needs a session around it.
- *   - Only sub-mode 0x66 of command 0x02 (AMD write buffer, the one this cart uses) is implemented.
+ *   - Command 0x02 has the original's sub-modes 0x65 (Intel J3), 0x66 (AMD buffer), 0x67 (word program
+ *     on 4 chips), 0x68 (one AMD chip) and 0x69 (1 KiB pages on 4 chips), with deadlines on every wait.
  *
  * New commands (replies are 64-byte packets on EP 0x84 unless said otherwise):
  *   30                    status: "EZOF", major, minor, flash timeouts, busy flags, erase result
@@ -38,7 +39,7 @@
 #include <stdint.h>
 
 #define FW_MAJOR 1
-#define FW_MINOR 4
+#define FW_MINOR 5
 #ifndef RENUM_MS
 #define RENUM_MS 1500               /* disconnected time at start-up (shorter for the simulator) */
 #endif
@@ -739,6 +740,266 @@ static void flash_program_packet(void)
     addr_lo += 0x20;
 }
 
+/* ---- program modes of the other flash families (0x65, 0x67, 0x68, 0x69) ---------------------
+ * Ports of the original firmware's routines, port write by port write, so the cart sees the same
+ * bus writes (tests/golden, tools/ezsim/fwcompare.py). Where the original reused whatever address
+ * was left on the bus (the setup writes of 0x65 and 0x69), so do these. Status waits read back
+ * as the original does but have a deadline. */
+
+static uint8_t prog_flag;           /* OUT4BUF[5] of the 0x02 command (0x5A: 0x69 page step) */
+static uint16_t page_cnt;           /* 0x69: halfwords written into the current page */
+
+static void cyc(uint8_t n)          /* n write cycles of OUTB:OUTA at the counting address */
+{
+    while (n--) {
+        OUTC = C_CS_WR;
+        OUTC = C_CS;
+    }
+}
+
+static void put(uint8_t lo, uint8_t mid)    /* address phase with the latch as it is */
+{
+    OUTA = lo;
+    OUTB = mid;
+    OUTC = C_CS;
+}
+
+static void cmd_n(uint8_t v, uint8_t n)
+{
+    OUTA = v;
+    OUTB = 0;
+    cyc(n);
+}
+
+/* Read n status bytes (low byte, consecutive halfwords) at hi:mid:lo until all are 0x80. */
+static void wait_status(uint8_t hi, uint8_t mid, uint8_t lo, uint8_t n)
+{
+    uint16_t since = ticks;
+    uint8_t i, ok;
+    for (;;) {
+        bus_out();
+        latch_hi(hi);
+        put(lo, mid);
+        OEA = 0;
+        ok = 1;
+        for (i = 0; i < n; i++) {
+            OUTC = C_CS_RD_IN;
+            if (PINSA != 0x80)
+                ok = 0;
+            OUTC = C_CS_IN;
+        }
+        OEA = 0xFF;
+        OUTC = C_IDLE;
+        if (ok)
+            return;
+        tick();
+        if ((uint16_t)(ticks - since) > TICKS_PROGRAM) {
+            flash_timeouts++;
+            return;
+        }
+    }
+}
+
+/* AMD toggle wait (0x68): two reads in a row that agree. */
+static void wait_toggle(uint8_t hi, uint8_t mid, uint8_t lo)
+{
+    uint16_t since = ticks;
+    uint8_t a, b;
+    do {
+        bus_out();
+        latch_hi(hi);
+        put(lo, mid);
+        OEA = 0;
+        OUTC = C_CS_RD_IN;
+        a = PINSA;
+        OUTC = C_CS_IN;
+        OEA = 0xFF;
+        OUTC = C_IDLE;
+        put(lo, mid);
+        OEA = 0;
+        OUTC = C_CS_RD_IN;
+        b = PINSA;
+        OEA = 0xFF;
+        OUTC = C_IDLE;
+        tick();
+        if ((uint16_t)(ticks - since) > TICKS_PROGRAM) {
+            flash_timeouts++;
+            return;
+        }
+    } while (a != b);
+}
+
+static void step_lo(uint8_t n)      /* addr_lo += n, carry into addr_mid (never into addr_hi) */
+{
+    if ((uint8_t)(addr_lo + n) < addr_lo)
+        addr_mid++;
+    addr_lo += n;
+}
+
+static void setup_other(void)       /* the 0x02 command for modes 0x65, 0x67, 0x68, 0x69 */
+{
+    bus_out();
+    if (mode == 0x65) {             /* Intel J3: read status at the address left on the bus */
+        OUTC = C_IDLE;
+        OUTC = C_CS;
+        cmd_n(0x70, 2);
+        wait_status(addr_hi, 0, 0, 2);
+        latch_hi(addr_hi);
+    } else if (mode == 0x67) {
+        latch_hi(addr_hi);
+        put(addr_lo, addr_mid);
+        cmd_n(0x70, 4);
+        wait_status(addr_hi, addr_mid, addr_lo, 4);
+        latch_hi(addr_hi);
+    } else if (mode == 0x68) {
+        wait_toggle(addr_hi, addr_mid, addr_lo);
+    } else {                        /* 0x69 */
+        latch_hi(addr_hi);
+        OUTC = C_CS;                /* as the original: OUTA still holds addr_hi */
+        OUTA = addr_lo;
+        OUTB = addr_mid;
+        cmd_n(0x70, 4);
+        wait_status(addr_hi, addr_mid, addr_lo, 4);
+        page_cnt = 0;
+    }
+}
+
+static void unlock_at(uint8_t hi)   /* AA to 0x555, 55 to 0x2AA (one x16 chip) */
+{
+    latch_hi(hi);
+    put(0x55, 0x05);
+    cmd_n(0xAA, 1);
+    OUTC = C_IDLE;
+    put(0xAA, 0x02);
+    cmd_n(0x55, 1);
+}
+
+static void program_other(void)     /* one 64-byte packet from OUT2BUF */
+{
+    uint8_t i, j, k, lo;
+    bus_out();
+    if (mode == 0x65) {             /* Intel write to buffer: E8, count, 16 words per chip, D0 */
+        wait_status(addr_hi, 0, 0, 2);
+        bus_out();
+        latch_hi(addr_hi);
+        put(0, 0);
+        cmd_n(0xE8, 2);
+        cmd_n(0x0F, 2);
+        OUTC = C_IDLE;
+        put(addr_lo, addr_mid);
+        rom_write32();
+        cmd_n(0xD0, 2);
+        step_lo(0x20);
+        OUTC = C_IDLE;
+    } else if (mode == 0x67) {      /* word program on 4 chips, 4 halfwords at a time */
+        latch_hi(addr_hi);
+        put(addr_lo, addr_mid);
+        lo = addr_lo;
+        k = 0;
+        for (i = 0; i < 8; i++) {
+            cmd_n(0x40, 4);
+            OUTC = C_IDLE;
+            put(lo, addr_mid);
+            for (j = 0; j < 4; j++) {
+                OUTB = OUT2BUF[k + 1];
+                OUTA = OUT2BUF[k];
+                OUTC = C_CS_WR;
+                OUTC = C_CS;
+                k += 2;
+            }
+            OUTC = C_IDLE;
+            wait_status(addr_hi, addr_mid, lo + 3, 1);
+            latch_hi(addr_hi);
+            put(lo + 4, addr_mid);  /* the original's counter stood here after the status read */
+            lo += 4;
+        }
+        step_lo(0x20);
+        OUTC = C_IDLE;
+    } else if (mode == 0x68 && addr_hi < 0x80) {    /* one AMD chip, write buffer of 16 words */
+        k = 0;
+        for (i = 0; i < 2; i++) {
+            wait_toggle(addr_hi, addr_mid, addr_lo);
+            bus_out();
+            unlock_at(0);
+            latch_hi(addr_hi);
+            put(0, addr_mid);
+            cmd_n(0x25, 1);
+            OUTC = C_IDLE;
+            put(0, addr_mid);
+            cmd_n(0x0F, 1);
+            latch_hi(addr_hi);
+            put(addr_lo, addr_mid);
+            for (j = 0; j < 16; j++) {
+                OUTA = OUT2BUF[k];
+                OUTB = OUT2BUF[k + 1];
+                OUTC = C_CS_WR;
+                OUTC = C_CS;
+                k += 2;
+            }
+            latch_hi(addr_hi);
+            put(0, addr_mid);
+            cmd_n(0x29, 1);
+            step_lo(0x10);
+            OUTC = C_IDLE;
+        }
+    } else if (mode == 0x68) {      /* upper bank: single-word program, 32 words */
+        k = 0;
+        for (i = 0; i < 32; i++) {
+            bus_out();
+            unlock_at(addr_hi);
+            OUTC = C_IDLE;
+            put(0x55, 0x05);
+            cmd_n(0xA0, 1);
+            OUTC = C_IDLE;
+            put(addr_lo, addr_mid);
+            OUTA = OUT2BUF[k];
+            OUTB = OUT2BUF[k + 1];
+            OUTC = C_CS_WR;
+            OUTC = C_CS;
+            k += 2;
+            wait_toggle(addr_hi, addr_mid, addr_lo);
+            step_lo(1);
+        }
+    } else {                        /* 0x69: 1 KiB pages over 4 chips: 41, 512 halfwords, 0E, D0 */
+        latch_hi(addr_hi);
+        if (page_cnt == 0) {
+            put(addr_lo, addr_mid);
+            cmd_n(0x41, 4);
+            OUTC = C_IDLE;
+            put(addr_lo, addr_mid);
+            rom_write32();
+            page_cnt = 0x20;
+            return;
+        }
+        {
+            uint16_t a = ((uint16_t)addr_mid << 8 | addr_lo) + page_cnt;    /* where the counter stood */
+            put((uint8_t)a, (uint8_t)(a >> 8));
+        }
+        rom_write32();
+        if (page_cnt < 0x1C1) {
+            page_cnt += 0x20;
+            return;
+        }
+        page_cnt = 0;
+        OUTC = C_IDLE;
+        latch_hi(addr_hi);
+        put(addr_lo, addr_mid);
+        cmd_n(0x0E, 4);
+        OUTC = C_IDLE;
+        put(addr_lo, addr_mid);
+        cmd_n(0xD0, 4);
+        OUTC = C_IDLE;
+        wait_status(addr_hi, addr_mid, addr_lo, 4);
+        if (prog_flag == 0x5A) {
+            if (addr_mid >= 0xFE)
+                addr_hi++;
+            addr_mid += 2;
+        } else {
+            step_lo(0x80);
+        }
+    }
+}
+
 /* ---- erase (command 0x32), one step per main-loop pass ------------------------------------ */
 
 static void erase_sequence(uint8_t chip)    /* chip 0: 0xAAA/0x554, chip 1: 0xAAB/0x555 */
@@ -832,6 +1093,8 @@ static uint8_t ep2_out_data(void)
         if (!program_ready())
             return 0;
         flash_program_packet();
+    } else if (mode >= 0x65 && mode <= 0x69) {
+        program_other();
     }
     OUT07IRQ = EP2_BIT;
     OUT2BC = 0;                     /* give the buffer back to USB */
@@ -881,10 +1144,13 @@ static void command(void)           /* a command packet arrived on EP 0x04 */
         addr_lo = OUT4BUF[1];
         addr_mid = OUT4BUF[2];
         addr_hi = OUT4BUF[3];
+        prog_flag = OUT4BUF[5];
         if (mode == 0x66) {
             bus_out();
             flash_wait_ready(addr_hi, addr_mid, addr_lo);
             prog_pending = 0;
+        } else if (mode >= 0x65 && mode <= 0x69) {
+            setup_other();
         }
         break;
     case 0x03:                      /* SRAM read stream */
@@ -1168,7 +1434,7 @@ static void renumerate(void)
 static uint8_t bus_in_use(void)
 {
     return stream_left || erase_active || prog_pending
-        || mode == 0x01 || mode == 0x03 || mode == 0x04 || mode == 0x35 || mode == 0x66;
+        || mode == 0x01 || mode == 0x03 || mode == 0x04 || mode == 0x35 || (mode >= 0x65 && mode <= 0x69);
 }
 
 void main(void)

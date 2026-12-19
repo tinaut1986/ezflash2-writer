@@ -219,6 +219,39 @@ class EZCart:
                 self.write_path_check(h)
         return present
 
+    # The flash identification EZClient 3.26 runs on an Ezw-0 writer (0x423830 and the routines after it),
+    # in its order, recorded through the cart simulator. Only ID commands (Intel FF/90, AMD AA-55-90/F0):
+    # nothing is erased or programmed. Each step is (writes, reads); its reads tell the cart families apart.
+    EZCLIENT_ID_STEPS = (
+        ([(4, 0xFF), (5, 0xFF), (6, 0xFF), (7, 0xFF), (4, 0x90)], [4]),
+        ([(5, 0x90)], [5]), ([(6, 0x90)], [6]), ([(7, 0x90)], [7]),
+        ([(0, 0xFF), (0x1000, 0xFF), (0x2000, 0xFF), (0x3000, 0xFF),
+          (0, 0x90), (0x1000, 0x90), (0x802000, 0x90), (0x803000, 0x90)], [0, 0x1000, 0x802000, 0x803000]),
+        ([(0, 0xFF), (1, 0xFF), (0, 0x90)], [0, 2]),
+        ([(1, 0x90)], [1, 3]),
+        ([(0x555, 0xAA), (0x2AA, 0x55), (0x555, 0x90)], [0xF]),
+        ([(0x800555, 0xAA), (0x8002AA, 0x55), (0x800555, 0x90)], [0x800001]),
+        ([(0xAAA, 0xAA), (0x554, 0x55), (0xAAA, 0xF0), (0xAAB, 0xAA), (0x555, 0x55), (0xAAB, 0xF0),
+          (0xAAA, 0xAA), (0x554, 0x55), (0xAAA, 0x90)], [0x1C, 0x1E]),
+        ([(0xAAB, 0xAA), (0x555, 0x55), (0xAAB, 0x90)], [0x1D, 0x1F]),
+    )
+
+    def ezclient_id_probe(self):
+        """For the detection log: EZClient's own flash identification, every read written down, so the
+        cart family can be named from a user's log (and replayed on the simulator). Back to reading after."""
+        self._reg(0xE2, 0x15FF)
+        parts = []
+        for writes, reads in self.EZCLIENT_ID_STEPS:
+            for hw, v in writes:
+                self._write16(hw, v)
+            parts.append(' '.join(f'{hw:X}={self._read16(hw):04X}' for hw in reads))
+        self.amd_reset()
+        for hw in range(8):
+            self._write16(hw, 0xFF)
+        self.amd_reset()
+        self._reg(0xE2, 0xD2FF)
+        self.diag.append('Detection: EZClient ID probe: ' + '; '.join(parts) + '.')
+
     def cfi_check(self):
         """For the detection log: the CFI query (0x98 at word 0x55, no unlock cycles) that AMD and Intel
         flash both answer with "QRY" at words 0x10-0x12. With flash commands enabled; back to reading after
@@ -242,6 +275,7 @@ class EZCart:
         Only registers are written, never the flash. If the view does not move, the writes are lost (the
         writer's /WR pin, a bad contact) rather than the flash chips being of another kind."""
         self.cfi_check()
+        self.ezclient_id_probe()
         it = parse_header(0, h)
         if it is None or it.last or not it.size or it.size % BLOCK:
             return

@@ -107,7 +107,13 @@ jobs:
           cat ezflash2/_build.py
       - name: Linux libraries for Qt
         if: matrix.name == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libegl1 libfuse2
+        # PyInstaller only bundles libraries installed here: without all the libxcb ones Qt's xcb plugin
+        # does not load, and the app closes at start, on systems that lack them.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 libxkbcommon-x11-0 \
+            libegl1 libfuse2 xvfb x11-utils
       - name: PyInstaller
         shell: bash
         run: python -m PyInstaller --noconfirm --distpath dist --workpath build/pyinstaller packaging/ezflash2.spec
@@ -160,6 +166,9 @@ jobs:
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           ARCH=x86_64 ./appimagetool --no-appstream $APPDIR "dist/EZFlash2Writer-${VERSION}-linux-x86_64.AppImage"
+      - name: The AppImage starts in a clean system
+        if: matrix.name == 'linux'
+        run: bash packaging/linux/check_appimage.sh "dist/EZFlash2Writer-${VERSION}-linux-x86_64.AppImage"
 
       # --- macOS: .dmg (unsigned) ---
       - name: DMG

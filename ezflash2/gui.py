@@ -33,6 +33,7 @@ from .flash import FlashError
 from . import settings_dialog
 from .settings_dialog import SettingsDialog
 from .cart import EZCart, MIB, Item, size_name
+from . import support
 from . import draft as drafts, gamedb, gaps, journal, original, own_loader, saves, theme, winusb_driver
 from . import save as cartsave
 from .info_panel import GameInfo, InfoPanel
@@ -314,6 +315,7 @@ class Worker(QObject):
     finished = Signal(str, object)      # job name, result
     failed = Signal(str, str)           # job name, message
     log = Signal(str)
+    backed_up = Signal(str)             # support.key of an untested cart whose first full backup is done
 
     def __init__(self):
         super().__init__()
@@ -401,7 +403,7 @@ class Worker(QObject):
                 return {'present': False, 'items': [], 'sig': sig, 'diag': c.diag}
             items = c.items()
             return {'present': True, 'items': items, 'names': c.menu_names(len(items) - 1), 'sig': sig,
-                    'cart_bytes': c.size, 'diag': c.diag[-1:] if c.driver else []}
+                    'cart_bytes': c.size, 'diag': c.diag if c.driver else [], 'support': support.key(c)}
 
     def job_saves(self, sig):
         """The whole SRAM, for the list's save column and the battery check; only shown, never written back.
@@ -445,6 +447,9 @@ class Worker(QObject):
             c.close()
 
     install_own_loader = False      # set by the window from the settings before each job
+    accepted = frozenset()          # untested cart types (support.key) the user agreed to write, and those
+    has_backup = frozenset()        # with a full backup already; set by the window before each job
+    snap_dir = None
 
     def _open_for_write(self):
         c = EZCart()
@@ -454,6 +459,28 @@ class Worker(QObject):
             raise BackupError(tr('La tarjeta no responde como una EZ-Flash II.'))
         try:
             self._precheck(c)
+        except Exception:
+            c.close()
+            raise
+        return c
+
+    def _open_for_edit(self):
+        """_open_for_write for the jobs that change the cart. One of a type never tried for real is only
+        written if the user agreed to it, and after a full backup (once per type)."""
+        c = self._open_for_write()
+        try:
+            k = support.key(c)
+            if not support.is_tested(k):
+                if k not in self.accepted:
+                    raise BackupError(tr('La lista de la tarjeta ha cambiado; vuelve a leerla.'))
+                if k not in self.has_backup:
+                    self.log.emit(tr('Tarjeta sin probar ({name}): copia completa antes de la primera grabación…',
+                                     name=support.name(k)))
+                    out = backup(self.snap_dir, c.size, progress=self._prog, cancelled=lambda: self._cancel, cart=c)
+                    self.log.emit(tr('Copia completa guardada en {path}', path=out))
+                    self.has_backup = self.has_backup | {k}
+                    self.backed_up.emit(k)
+                    c.just_backed_up = True
         except Exception:
             c.close()
             raise
@@ -498,7 +525,7 @@ class Worker(QObject):
     def job_loader(self, snap_dir):
         """Install the loader that comes with the app now, by hand (the edits do it on their own)."""
         self._prog(0, 1, tr('Comprobando la tarjeta…'))
-        c = self._open_for_write()
+        c = self._open_for_edit()
         try:
             return {'snapshot': self._install_own_loader(c, snap_dir, force=True)}
         finally:
@@ -512,9 +539,9 @@ class Worker(QObject):
     def job_save(self, arg):
         """Write the pending changes (draft.py) in one go (save.py), after a snapshot of what changes."""
         d, snap_dir, full, label = arg
-        c = self._open_for_write()
+        c = self._open_for_edit()
         try:
-            if full:
+            if full and not getattr(c, 'just_backed_up', False):
                 self._full_backup(c, snap_dir)
             items = c.items()
             install = (self.install_own_loader and bool(items)
@@ -711,7 +738,7 @@ class Worker(QObject):
         return {'title': info['title'], 'snapshot': keep, 'info': info}
 
     def job_restore(self, folder):
-        c = self._open_for_write()
+        c = self._open_for_edit()
         try:
             return {'changed': edit.restore_snapshot(c, folder, progress=self._prog), 'folder': folder}
         finally:
@@ -719,7 +746,7 @@ class Worker(QObject):
 
     def job_restore_backup(self, arg):
         folder, snap_dir = arg
-        c = self._open_for_write()
+        c = self._open_for_edit()
         try:
             res = edit.restore_backup(c, folder, snap_dir, c.size, progress=self._prog,
                                       cancelled=lambda: self._cancel)
@@ -765,6 +792,9 @@ class MainWindow(QMainWindow):
         self.recovery_asked = False     # a cut write (journal.py) was offered for undoing; asked once per time
         self.draft = None               # the pending changes (draft.py); self.items / self.names show them
         self.cart_bytes = CART_BYTES    # the cart's flash, as the last scan found it
+        self.cart_key = None            # the cart's type (support.key), None if there is none or it is unknown
+        self.unknown_cart = False       # something is in the slot and it was not recognised
+        self.accepted = set()           # untested types the user agreed to write, in this run
         self.base_items, self.base_names = [], []     # the list as read from the cart
         self.clock_dlg = None           # the "Reloj de la tarjeta" window while it is open
         self.pending_sig = None
@@ -778,6 +808,7 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self.on_failed)
         self.logfile = None
         self.worker.log.connect(self.append_log)
+        self.worker.backed_up.connect(lambda k: self.settings.setValue('untested_backup/' + k, True))
         self.thread.start()
 
         self._build()
@@ -848,6 +879,9 @@ class MainWindow(QMainWindow):
         head.addLayout(cv, 1)
         # the everyday actions; the occasional ones go in the Herramientas menu
         self.scan_btn = QPushButton(tr('Leer tarjeta'), clicked=self.scan)
+        self.report_btn = QPushButton(tr('Informar…'), clicked=lambda: self.report_cart())
+        self.report_btn.setToolTip(tr('Cuenta cómo funciona la app con esta tarjeta, vaya bien o mal'))
+        self.report_btn.hide()
         tools = QMenu(self)
         tools.setToolTipsVisible(True)
         self.backup_act = tools.addAction(tr('Copia de seguridad completa…'), self.do_backup)
@@ -869,7 +903,7 @@ class MainWindow(QMainWindow):
         self.tools_btn = QPushButton(tr('Herramientas'))
         self.tools_btn.setMenu(tools)
         self.add_btn = QPushButton(tr('Añadir juegos…'), objectName='primary', clicked=self.add_game)
-        for b in (self.scan_btn, self.tools_btn, self.add_btn):
+        for b in (self.report_btn, self.scan_btn, self.tools_btn, self.add_btn):
             head.addWidget(b)
         cl.addLayout(head)
         # the games' space (32 MB) and, to its right and smaller, the saves' own space (the SRAM)
@@ -1049,6 +1083,8 @@ class MainWindow(QMainWindow):
         help_menu.addAction(link(tr('Página del proyecto'), PROJECT))
         help_menu.addAction(link(tr('Servidor de Discord'), DISCORD))
         help_menu.addSeparator()
+        help_menu.addAction(QAction(tr('Informar de cómo funciona esta tarjeta…'), self,
+                                    triggered=lambda: self.report_cart()))
         help_menu.addAction(link(tr('Informar de un problema en GitHub'), ISSUES))
         help_menu.addAction(link(tr('Informar de un problema en Discord'), DISCORD_BUGS))
         help_menu.addSeparator()
@@ -1108,6 +1144,7 @@ class MainWindow(QMainWindow):
     def update_buttons(self):
         ready = self.state == 'warm' and self.idle()   # the 1.5 s state poll must not blink the buttons
         self.scan_btn.setEnabled(ready)
+        self.report_btn.setVisible(self.state == 'warm' and (self.untested() or self.unknown_cart))
         self.tools_btn.setEnabled(ready)
         self.contacts_act.setEnabled(ready)
         self.backup_act.setEnabled(ready and not self.original)
@@ -1226,6 +1263,7 @@ class MainWindow(QMainWindow):
             self.append_log(tr('Estado del grabador: {state}.', state=title))
             if st != 'warm':
                 self.items = []
+                self.cart_key, self.unknown_cart = None, False
                 self.sram = None
                 self.save_states = {}
                 self.show_battery_warning()
@@ -1248,7 +1286,74 @@ class MainWindow(QMainWindow):
             self._queued = None
             self.start(job, arg, progress, auto)
 
+    def untested(self):
+        """The cart in the writer can be written, but no cart of its type has been tried for real."""
+        return self.cart_key is not None and not support.is_tested(self.cart_key)
+
+    def confirm_untested(self):
+        """Before the first write of a run to a cart of an untested type: what may happen. True to go on."""
+        k = self.cart_key
+        if not self.untested() or k in self.accepted:
+            return True
+        text = (tr('Tu tarjeta ({name}) es de un tipo que no se ha probado nunca con una tarjeta real: solo se ha '
+                   'comparado, en un simulador, con lo que hace el programa original (EZClient).',
+                   name=support.name(k)) + '\n\n'
+                + tr('¿Puede romperse la tarjeta? No debería: la app solo borra y graba su contenido, como hacía '
+                     'EZClient, y no usa ninguna orden que la bloquee para siempre. Pero sin haberla probado no se '
+                     'puede garantizar.') + '\n\n'
+                + tr('Lo que sí puede pasar es que la grabación falle y se pierdan los juegos y las partidas.'))
+        if self.settings.value('untested_backup/' + k, False, type=bool):
+            text += ' ' + tr('Ya se hizo una copia completa de una tarjeta de este tipo; si esta es otra o ha '
+                             'cambiado, haz una nueva antes de seguir (Herramientas).')
+        else:
+            text += ' ' + tr('Por eso antes se hace una copia completa (unos {min} minutos): si no termina bien, no '
+                             'se graba nada.', min=support.backup_minutes(self.cart_bytes))
+        box = QMessageBox(QMessageBox.Warning, tr('Tarjeta sin probar'), text, parent=self)
+        go = box.addButton(tr('Entendido, grabar'), QMessageBox.AcceptRole)
+        no = box.addButton(tr('No grabar'), QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        if box.clickedButton() is not go:
+            return False
+        self.accepted.add(k)
+        return True
+
+    def result_box(self, icon, title, text, result):
+        """A message with how a job ended; for an untested cart, with a button to report it."""
+        box = QMessageBox(icon, title, text, QMessageBox.Ok, self)
+        rep = None
+        if self.untested():
+            box.setInformativeText(tr('Nadie ha confirmado todavía cómo va la app con este tipo de tarjeta. ¿Nos '
+                                      'cuentas el resultado? Ayuda tanto si ha ido bien como si no.'))
+            rep = box.addButton(tr('Informar…'), QMessageBox.ActionRole)
+        box.exec()
+        if rep is not None and box.clickedButton() is rep:
+            self.report_cart(result)
+
+    def report_cart(self, result=''):
+        """Copy the log and open the report form. Nothing is sent by the app."""
+        box = QMessageBox(QMessageBox.Information, tr('Informar de cómo funciona esta tarjeta'),
+                          tr('Se copiará el registro al portapapeles y se abrirá la página para enviar el informe: '
+                             'pega allí el registro. La app no envía nada por su cuenta.') + '\n\n'
+                          + tr('El registro contiene nombres de juegos y carpetas: revísalo y quita lo que no quieras '
+                               'compartir.'), parent=self)
+        github = box.addButton('GitHub', QMessageBox.AcceptRole)
+        discord = box.addButton('Discord', QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() not in (github, discord):
+            return
+        head = f'EZ-Flash II Writer {__version__} ({sys.platform}), cart: {self.cart_key or "not recognised"}\n'
+        QApplication.clipboard().setText(head + support.report_log(self.log.toPlainText(), str(pathlib.Path.home())))
+        from .about_dialog import DISCORD_BUGS
+        url = DISCORD_BUGS if box.clickedButton() is discord else support.report_url(__version__, self.cart_key, result)
+        QDesktopServices.openUrl(QUrl(url))
+
     def start(self, job, arg=None, progress=False, auto=False):
+        if job in WRITE_JOBS and not self.confirm_untested():
+            self.append_log(tr('No se ha grabado nada.'))
+            return
         if self.clock_dlg and job in ('rtc_read', 'rtc_set'):
             self.clock_dlg.busy(True)
         if self.busy and self.job == 'state' and job != 'state':
@@ -1268,6 +1373,10 @@ class MainWindow(QMainWindow):
         self.job = job
         self.job_auto = auto
         self.worker.install_own_loader = settings_dialog.get(self.settings, 'own_loader')
+        self.worker.accepted = frozenset(self.accepted)
+        self.worker.has_backup = frozenset(k for k in self.accepted
+                                           if self.settings.value('untested_backup/' + k, False, type=bool))
+        self.worker.snap_dir = self.snap_dir()
         if label:       # a write to the cart: noted until it ends, so a cut one is known after a replug
             journal.begin(self.snap_dir(), job, label, redo=arg if job == 'restore' else None)
         self.set_progress_visible(progress)
@@ -1360,6 +1469,7 @@ class MainWindow(QMainWindow):
         self.cart_sig = sig
         if sig == 'none':
             self.items, self.names, self.original = [], [], None
+            self.cart_key, self.unknown_cart = None, False
             self.fill_table()
             self.cart_title.setText(tr('Tarjeta'))
             self.cart_detail.setText(tr('No hay ninguna tarjeta en el grabador.'))
@@ -1418,6 +1528,8 @@ class MainWindow(QMainWindow):
             self.sram, self.save_states = None, {}      # filled by the 'saves' job that follows
             self.original = result.get('original')
             self.cart_bytes = result.get('cart_bytes', CART_BYTES)
+            self.cart_key = result.get('support')
+            self.unknown_cart = not result['present'] and not self.original and result.get('sig') != 'none'
             self.usage.total = self.now_usage.total = self.cart_bytes
             self.take_list(result['items'], result.get('names', []))
             row, self.select_after_scan = getattr(self, 'select_after_scan', None), None
@@ -1435,15 +1547,19 @@ class MainWindow(QMainWindow):
                     self.append_log(line)
                 self.cart_title.setText(tr('Tarjeta'))
                 self.cart_detail.setText(tr('No responde como una EZ-Flash II. ¿Está bien insertada? '
-                                            'Si se lee mal, limpia los contactos con alcohol isopropílico.'))
+                                            'Si se lee mal, limpia los contactos con alcohol isopropílico.')
+                                         + (' ' + tr('Si está limpia y sigue igual, pulsa «Informar…».')
+                                            if self.unknown_cart else ''))
             else:
                 for line in result.get('diag', []):     # the flash family, when it is not the usual AMD pair
                     self.append_log(line)
-                self.cart_title.setText('EZ-Flash II · ' + size_name(self.cart_bytes))
-                if self.cart_bytes > CART_BYTES:
-                    self.append_log(tr('Tarjeta de {size}: la grabación más allá de los primeros 32 MB sigue a '
-                                       'EZClient pero no se ha probado en una tarjeta real; haz una copia completa '
-                                       'antes de grabar.', size=size_name(self.cart_bytes)))
+                title = 'EZ-Flash II · ' + size_name(self.cart_bytes)
+                if self.untested():
+                    title += ' · ' + tr('sin probar')
+                    self.append_log(tr('Tarjeta de un tipo sin probar con una tarjeta real: {name} ({key}). Leerla y '
+                                       'hacer copias no la cambia; antes de la primera grabación se hace una copia '
+                                       'completa.', name=support.name(self.cart_key), key=self.cart_key))
+                self.cart_title.setText(title)
                 self.update_detail()
                 if any(it.save_units for it in self.items[1:]):
                     QTimer.singleShot(0, lambda sig=self.cart_sig: self.read_saves(sig))
@@ -1480,19 +1596,21 @@ class MainWindow(QMainWindow):
             else:
                 what = tr('{n} bloque(s)', n=result['blocks']) + (tr(' y la SRAM') if result['sram'] else '')
                 self.append_log(tr('Cambios guardados y verificados ({what}).', what=what))
-                QMessageBox.information(self, tr('Cambios guardados'),
+                self.result_box(QMessageBox.Information, tr('Cambios guardados'),
                                         tr('La tarjeta tiene ya todos los cambios, grabados y verificados ({what}).',
                                            what=what) + '\n\n'
-                                        + tr('Instantánea previa: {path}', path=result['snapshot']))
+                                        + tr('Instantánea previa: {path}', path=result['snapshot']),
+                                'save: OK')
             self.draft = None
             self.scan()
             return
         if job == 'loader':
             if result['snapshot']:
-                QMessageBox.information(self, tr('Cargador actualizado'),
+                self.result_box(QMessageBox.Information, tr('Cargador actualizado'),
                                         tr('El menú de la GBA de esta versión está grabado y verificado. Ningún juego '
                                            'se ha movido.') + '\n\n' + tr('Instantánea previa: {path}',
-                                                                           path=result['snapshot']))
+                                                                           path=result['snapshot']),
+                                'loader: OK')
             else:
                 self.append_log(tr('El cargador de la tarjeta ya es el de esta versión: no hay nada que grabar.'))
                 QMessageBox.information(self, tr('Cargador al día'),
@@ -1536,8 +1654,9 @@ class MainWindow(QMainWindow):
                                     + '\n\n' + tr('La partida anterior está en {path}', path=result['snapshot']))
         elif job == 'restore':
             self.append_log(tr('Instantánea restaurada ({n} bloque(s) regrabados).', n=result['changed']))
-            QMessageBox.information(self, tr('Instantánea restaurada'),
-                                    tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}')
+            self.result_box(QMessageBox.Information, tr('Instantánea restaurada'),
+                                    tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}',
+                                'restore snapshot: OK')
             self.scan()
             return
         elif job == 'assess':
@@ -1561,9 +1680,10 @@ class MainWindow(QMainWindow):
                 if result['sram']:
                     what += tr(' y la SRAM')
                 self.append_log(tr('Copia completa restaurada ({what}).', what=what))
-                QMessageBox.information(self, tr('Copia restaurada'),
+                self.result_box(QMessageBox.Information, tr('Copia restaurada'),
                                         tr('La tarjeta vuelve a estar como en') + f'\n{result["folder"]}\n\n'
-                                        + tr('Instantánea previa: {path}', path=result['snapshot']))
+                                        + tr('Instantánea previa: {path}', path=result['snapshot']),
+                                'restore full backup: OK')
             self.scan()
             return
         self.update_buttons()
@@ -1592,7 +1712,10 @@ class MainWindow(QMainWindow):
             self.update_buttons()
             return
         if job not in ('state',):
-            QMessageBox.warning(self, tr('No se pudo completar'), msg)
+            if job in WRITE_JOBS + ('backup', 'recover'):
+                self.result_box(QMessageBox.Warning, tr('No se pudo completar'), msg, f'{job}: failed')
+            else:
+                QMessageBox.warning(self, tr('No se pudo completar'), msg)
         if job == 'assess':
             self.recovery_asked = False     # not asked yet: ask the next time the cart is read
         if job in WRITE_JOBS + ('recover',) and journal.pending(self.snap_dir()):

@@ -71,6 +71,9 @@ chip IDs, +0x54 command with a reply on pipe 0x0C. Base vtable 0x45C78C; overrid
 | EON | `EON`, `EON20`, `EON21` | 0x69 | 256 KiB; boot sectors in 8 steps at the chip ends | 32 KiB (dealt out in quarters, one per chip) |
 | EZLink | - | 1D/1E/0F commands | not supported | |
 
+Only the 256 Mbit AMD pair has been tried on a real cart. The app marks the others as untested and makes a full
+backup before the first write (ezflash2/support.py: add a type to TESTED once a user confirms it).
+
 How it is checked, all without hardware:
 
 - tests/test_chips.py: `chips.identify` makes EZClient's identification reads and writes and gets its IDs.

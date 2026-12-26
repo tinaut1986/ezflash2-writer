@@ -1,0 +1,44 @@
+name: Cart report
+description: Tell how the app works with your EZ-Flash cart. Reports that it works help as much as problems.
+title: "Cart report: "
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Only one kind of cart has been tried by the author, so this is how the others get confirmed or fixed.
+        The app fills in most of this from **Help > Report how this cart works**.
+  - type: input
+    id: cart
+    attributes:
+      label: Cart
+      description: As the app names it, or what the label and the chips say.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+  - type: input
+    id: result
+    attributes:
+      label: Result
+      description: What you did (read, backup, add games...) and whether it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: on-gba
+    attributes:
+      label: On the GBA
+      description: Do the menu and the games start? Do the saves work?
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The app copies it to the clipboard, so paste it here. It holds game names; remove what you do not want to share.
+      render: text

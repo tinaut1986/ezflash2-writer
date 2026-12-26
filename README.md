@@ -17,6 +17,7 @@ ROM, back up and restore the save.
 ## Contents
 
 - [What you need](#what-you-need)
+- [Which carts work](#which-carts-work)
 - [What it does](#what-it-does)
 - [The GBA menu](#the-gba-menu)
 - [Install](#install)
@@ -29,15 +30,34 @@ ROM, back up and restore the save.
 
 ## What you need
 
-- The **EZ-Flash II** cartridge (tested with the 256 Mbit one) and its **EZ-Writer** USB writer. 512 Mbit and
-  1 Gbit carts are recognised (by reading only), shown, backed up and written whole. Writing past the first
-  32 MB follows what EZClient does but has not been tried on a real 512 Mbit / 1 Gbit cart yet: make a full
-  backup first. The own loader only sees the first 32 MB, so a list that goes further needs the EZLoader.
+- The **EZ-Flash II** cartridge and its **EZ-Writer** USB writer. Only one kind of cart has been tried for real:
+  see [Which carts work](#which-carts-work).
 - A PC with Windows 10/11 (64-bit), Linux (x86-64) or macOS. No Python needed for the packaged app.
 - On Windows, the WinUSB driver for the writer: the installer puts it in place (see [Install](#install)).
 
 EZClient itself is not needed. The project has its own open firmware for the writer; EZClient's original
 firmware can still be used if you have a copy (Settings > Advanced).
+
+## Which carts work
+
+EZ-Flash carts were made with different flash chips. The author only has one kind; the others are written the way
+EZClient does it, checked against EZClient itself in a simulator. The app says which one yours is.
+
+| Cart | State |
+|---|---|
+| AMD-type pair, 256 Mbit (Power Star) | **Tested** on a real cart |
+| AMD-type pair, 512 Mbit and 1 Gbit | Untested. The own loader only sees the first 32 MB: a longer list needs the EZLoader |
+| Intel, Sharp, ST, AMD 128M+2M | Untested. Erase, write and read back work in the simulator |
+| EON | Untested, and the least sure: only the commands sent were compared with EZClient's |
+| EZ-Link | Not supported |
+
+With an untested cart, reading and backups work as usual. Before the first write the app warns you and makes a full
+backup; if the backup does not finish well, nothing is written. **Can it break the cart?** It should not: the app
+only erases and writes the cart's contents, and uses no command that locks the chips for good. But nobody has tried
+it on those carts, so it cannot be guaranteed, and a failed write can lose the games and saves.
+
+**Have one of these? Please tell how it goes, also when it works**: *Help > Report how this cart works* copies the
+log and opens the [report form](https://github.com/tinaut1986/ezflash2-writer/issues/new?template=cart-report.yml).
 
 ## What it does
 

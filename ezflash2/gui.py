@@ -418,6 +418,8 @@ class Worker(QObject):
         from .cart import header_sig
         with EZCart() as c:
             sig = header_sig(c.w)       # what the list belongs to, as the slot poll sees it
+            for off, got, want in c.w.short_reads:
+                self.log.emit(f'Short read at {off:#x}: {got} of {want} bytes; read again.')
             if not c.present:
                 if c.original:
                     info = dict(c.original, size=original.rom_size(c.w))

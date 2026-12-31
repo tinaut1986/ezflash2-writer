@@ -608,5 +608,9 @@
   "Tu tarjeta ({name}) es de un tipo que no se ha probado nunca con una tarjeta real: solo se ha comparado, en un simulador, con lo que hace el programa original (EZClient).": "O seu cartucho ({name}) é de um tipo que nunca foi testado com um cartucho real: só foi comparado, num simulador, com o que faz o programa original (EZClient).",
   "sin probar": "não testado",
   "Tarjeta de un tipo sin probar con una tarjeta real: {name} ({key}). Leerla y hacer copias no la cambia; antes de la primera grabación se hace una copia completa.": "Cartucho de um tipo nunca testado com um cartucho real: {name} ({key}). Lê-lo e fazer cópias não o altera; antes da primeira gravação é feita uma cópia completa.",
-  "Si está limpia y sigue igual, pulsa «Informar…».": "Se está limpo e continua igual, prima «Informar…»."
+  "Si está limpia y sigue igual, pulsa «Informar…».": "Se está limpo e continua igual, prima «Informar…».",
+  "Sin permiso para usar el grabador": "Sem permissão para usar o gravador",
+  "Falta dar permiso a tu usuario en Linux: las instrucciones están en el registro.": "Falta dar permissão ao seu usuário no Linux: as instruções estão no registro.",
+  "Linux no deja a tu usuario usar el grabador: falta darle permiso. Se hace una sola vez, con estas órdenes en una terminal:": "O Linux não deixa o seu usuário usar o gravador: falta dar permissão. Isso é feito uma única vez, com estes comandos em um terminal:",
+  "Después desenchufa el grabador y vuelve a enchufarlo.": "Depois desconecte o gravador e conecte-o de novo."
 }

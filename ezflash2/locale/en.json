@@ -608,5 +608,9 @@
   "Tu tarjeta ({name}) es de un tipo que no se ha probado nunca con una tarjeta real: solo se ha comparado, en un simulador, con lo que hace el programa original (EZClient).": "Your cart ({name}) is of a type that has never been tried with a real cart: it has only been compared, in a simulator, with what the original program (EZClient) does.",
   "sin probar": "untested",
   "Tarjeta de un tipo sin probar con una tarjeta real: {name} ({key}). Leerla y hacer copias no la cambia; antes de la primera grabación se hace una copia completa.": "Cart of a type never tried with a real cart: {name} ({key}). Reading it and making backups do not change it; a full backup is made before the first write.",
-  "Si está limpia y sigue igual, pulsa «Informar…».": "If it is clean and nothing changes, press “Report…”."
+  "Si está limpia y sigue igual, pulsa «Informar…».": "If it is clean and nothing changes, press “Report…”.",
+  "Sin permiso para usar el grabador": "No permission to use the writer",
+  "Falta dar permiso a tu usuario en Linux: las instrucciones están en el registro.": "Your Linux user needs permission: the instructions are in the log.",
+  "Linux no deja a tu usuario usar el grabador: falta darle permiso. Se hace una sola vez, con estas órdenes en una terminal:": "Linux does not let your user open the writer: it needs permission. You only have to do this once, with these commands in a terminal:",
+  "Después desenchufa el grabador y vuelve a enchufarlo.": "Then unplug the writer and plug it in again."
 }

@@ -608,5 +608,9 @@
   "Tu tarjeta ({name}) es de un tipo que no se ha probado nunca con una tarjeta real: solo se ha comparado, en un simulador, con lo que hace el programa original (EZClient).": "Deine Karte ({name}) ist von einem Typ, der noch nie mit einer echten Karte getestet wurde: Er wurde nur in einem Simulator mit dem verglichen, was das Originalprogramm (EZClient) macht.",
   "sin probar": "ungetestet",
   "Tarjeta de un tipo sin probar con una tarjeta real: {name} ({key}). Leerla y hacer copias no la cambia; antes de la primera grabación se hace una copia completa.": "Karte eines Typs, der nie mit einer echten Karte getestet wurde: {name} ({key}). Lesen und Sichern ändern sie nicht; vor dem ersten Schreiben wird eine Vollsicherung gemacht.",
-  "Si está limpia y sigue igual, pulsa «Informar…».": "Wenn sie sauber ist und sich nichts ändert, drücke „Melden…“."
+  "Si está limpia y sigue igual, pulsa «Informar…».": "Wenn sie sauber ist und sich nichts ändert, drücke „Melden…“.",
+  "Sin permiso para usar el grabador": "Keine Berechtigung für das Schreibgerät",
+  "Falta dar permiso a tu usuario en Linux: las instrucciones están en el registro.": "Deinem Linux-Benutzer fehlt die Berechtigung: Die Anleitung steht im Protokoll.",
+  "Linux no deja a tu usuario usar el grabador: falta darle permiso. Se hace una sola vez, con estas órdenes en una terminal:": "Linux lässt deinen Benutzer nicht auf das Schreibgerät zugreifen: Die Berechtigung fehlt. Das ist nur einmal nötig, mit diesen Befehlen in einem Terminal:",
+  "Después desenchufa el grabador y vuelve a enchufarlo.": "Danach das Schreibgerät abziehen und wieder anstecken."
 }

@@ -56,6 +56,8 @@ def describe_header(h, again):
     """One line for the detection log: what the header at 0 holds and whether it reads right."""
     def text(b):
         return b.split(b'\0')[0].decode('ascii', 'replace')
+    if len(h) < 0x100:
+        return f'Detection: the header came incomplete: {len(h)} of 256 bytes ({h[:8].hex()}).'
     chk = (-sum(h[0xA0:0xBD]) - 0x19) & 0xFF
     return (f'Detection: header title "{text(h[0xA0:0xAC])}", code "{text(h[0xAC:0xB0])}", '
             f'maker "{text(h[0xB0:0xB2])}", logo {"ok" if h[4:4 + len(HEADER_LOGO)] == HEADER_LOGO else "BAD"}, '
@@ -175,6 +177,18 @@ class EZCart:
 
     # --- public -------------------------------------------------------------------
     def open(self):
+        """_detect, letting go of the writer if it fails: no caller has the cart to close it yet, and on Linux
+        a writer left claimed answers "busy" to this same app from then on."""
+        try:
+            return self._detect()
+        except Exception:
+            try:
+                self.close()
+            except Exception:  # noqa: BLE001  (the first error is the one to tell)
+                pass
+            raise
+
+    def _detect(self):
         """Detect the cart (EZClient's sequence) and leave a session open with page 0 visible.
         Returns True if the cart answered like an EZ-Flash II.
 

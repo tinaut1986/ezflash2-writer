@@ -3,6 +3,7 @@
 Only read operations and EZ-Flash register writes live here. Flash program/erase (command 0x02)
 is deliberately not implemented yet.
 """
+import errno
 import time
 import usb.core
 import usb.util
@@ -104,10 +105,27 @@ class Writer:
         self.dev = find(WARM)
         if self.dev is None:
             raise RuntimeError('0548:1005 not found: the writer needs its firmware first')
-        self.dev.set_configuration()
-        self.product = product_name(self.dev)
+        self.short_reads = []       # (offset, bytes that came, bytes asked for), for the log
+        try:
+            self._configure()
+            self.product = product_name(self.dev)
+        except Exception:
+            self.release()          # or this process would keep the writer for itself
+            raise
         # our firmware: counted reads across 128 KiB windows, erase in the firmware, status command
         self.open_fw = self.product == OPEN_PRODUCT
+
+    def _configure(self):
+        """Select the writer's only configuration, unless it is already selected. Linux really sends the
+        request each time: it refuses it (EBUSY) while anyone has the interface claimed, and it restarts the
+        host's data toggles, which the writer's firmware does not do with its own."""
+        try:
+            if self.dev.get_active_configuration().bConfigurationValue == 1:
+                return
+        except usb.core.USBError as e:
+            if e.errno == errno.EACCES:
+                raise
+        self.dev.set_configuration()
 
     def release(self):
         usb.util.dispose_resources(self.dev)
@@ -145,15 +163,35 @@ class Writer:
     # --- open firmware only --------------------------------------------------------
     def read_counted(self, off, n):
         """ROM read of n bytes (multiple of 64) with command 0x31: one command per 4 MiB, double
-        buffered, and the firmware re-sends the address at every 128 KiB boundary."""
+        buffered, and the firmware re-sends the address at every 128 KiB boundary.
+
+        A piece that comes back short is asked for once more; short again is a USB error, never data."""
         out = bytearray()
         while n:
             packets = min(n // PACKET, MAX_PACKETS)
-            self.cmd([0x31] + self._a(off) + [packets & 0xFF, packets >> 8], settle=0)
-            out += bytes(self.dev.read(EP_DATA_IN, packets * PACKET, timeout=60000))
+            for last in (False, True):
+                self.cmd([0x31] + self._a(off) + [packets & 0xFF, packets >> 8], settle=0)
+                got = bytes(self.dev.read(EP_DATA_IN, packets * PACKET, timeout=60000))
+                if len(got) == packets * PACKET:
+                    break
+                self.short_reads.append((off, len(got), packets * PACKET))
+                if last:
+                    raise usb.core.USBError(f'short read at {off:#x}: {len(got)} of {packets * PACKET} bytes',
+                                            None, errno.EIO)
+                self._drain()
+            out += got
             off += packets * PACKET
             n -= packets * PACKET
         return bytes(out)
+
+    def _drain(self):
+        """Throw away what a read that ended early left on its way, so the next one does not start with it."""
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            try:
+                self.dev.read(EP_DATA_IN, 1024 * PACKET, timeout=100)
+            except usb.core.USBTimeoutError:
+                return
 
     def read_sram_counted(self, addr, n):
         """SRAM read of n bytes (multiple of 64) at 16-bit SRAM address addr, command 0x33."""

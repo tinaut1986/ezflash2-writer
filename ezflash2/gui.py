@@ -3,6 +3,7 @@
 All USB work runs in one worker thread; the UI polls the writer state while idle.
 """
 import datetime
+import errno
 import html
 import os
 import pathlib
@@ -61,8 +62,26 @@ STATE_TEXT = {
     # a job or the background check failed: shown until the writer answers again
     'stuck': ('El grabador no responde', 'Desenchúfalo, espera unos segundos y vuelve a enchufarlo.', '#d9534f'),
     'busy': ('El grabador está ocupado', 'Lo está usando otro programa (¿otra ventana de esta app?).', '#d9a441'),
+    'denied': ('Sin permiso para usar el grabador', 'Falta dar permiso a tu usuario en Linux: las instrucciones están '
+               'en el registro.', '#d9534f'),
 }
 
+
+# what gives a Linux user access to the writer (packaging/linux/60-ezflash2-writer.rules), for a terminal
+UDEV_COMMANDS = (
+    'sudo curl -fLo /etc/udev/rules.d/60-ezflash2-writer.rules https://raw.githubusercontent.com/tinaut1986/'
+    'ezflash2-writer/main/packaging/linux/60-ezflash2-writer.rules\n'
+    'sudo udevadm control --reload\n'
+    'sudo udevadm trigger')
+
+
+def usb_error_kind(e, platform=sys.platform):
+    """'denied' (Linux: the user may not open the device), 'busy' (someone else has it) or 'usb'."""
+    code = getattr(e, 'errno', None)
+    if code == errno.EACCES or 'Access denied' in str(e):
+        # Windows answers this when another program has the writer open; Linux when the udev rule is missing
+        return 'denied' if platform.startswith('linux') else 'busy'
+    return 'busy' if code == errno.EBUSY else 'usb'
 
 
 def human(n):
@@ -325,7 +344,7 @@ class Worker(QObject):
         # Called from the GUI thread on purpose: a queued call would wait behind the running job.
         self._cancel = True
 
-    error_kind = None       # of the last failure: 'timeout', 'busy', 'usb' or 'other' (read by the window)
+    error_kind = None       # of the last failure: 'timeout', 'denied', 'busy', 'usb' or 'other' (read by the window)
 
     @Slot(str, object)
     def run(self, job, arg):
@@ -346,12 +365,15 @@ class Worker(QObject):
                                      'a enchufarlo, sin sacar la tarjeta. Si estaba escribiendo, al volver te '
                                      'propondrá dejar la tarjeta como estaba antes.'))
         except usb.core.USBError as e:
-            if getattr(e, 'errno', None) == 13 or 'Access denied' in str(e):
-                self.error_kind = 'busy'
+            self.error_kind = usb_error_kind(e)
+            if self.error_kind == 'denied':
+                self.failed.emit(job, tr('Linux no deja a tu usuario usar el grabador: falta darle permiso. Se hace una '
+                                         'sola vez, con estas órdenes en una terminal:') + '\n\n' + UDEV_COMMANDS
+                                 + '\n\n' + tr('Después desenchufa el grabador y vuelve a enchufarlo.'))
+            elif self.error_kind == 'busy':
                 self.failed.emit(job, tr('El grabador lo está usando otro programa (¿otra ventana de esta app?). '
                                          'Ciérralo y vuelve a intentarlo.'))
             else:
-                self.error_kind = 'usb'
                 if not quiet:
                     self.log.emit(traceback.format_exc())
                 self.failed.emit(job, tr('Error de USB: {e}', e=e))
@@ -818,6 +840,7 @@ class MainWindow(QMainWindow):
         self.updater.start_background(settings_dialog.get(self.settings, 'check_updates'))
         if settings_dialog.get(self.settings, 'online_info'):
             self.gameinfo.load()
+        self.failures, self.next_try, self.told = 0, 0.0, set()     # see writer_failed
         self.poll = QTimer(self, interval=1500, timeout=self.poll_state)
         self.poll.start()
         self.poll_state()
@@ -1456,6 +1479,15 @@ class MainWindow(QMainWindow):
             probe = self.state == 'warm' and settings_dialog.get(self.settings, 'auto_read')
             self.start('state', probe)
 
+    def writer_failed(self):
+        """The writer failed: what the app does by itself when it sees it (load the firmware, read the cart)
+        waits longer after each failure in a row, up to 30 s, instead of failing again at every poll."""
+        self.failures += 1
+        self.next_try = time.monotonic() + min(30, 2 ** self.failures)
+
+    def writer_works(self):
+        self.failures, self.next_try = 0, 0.0
+
     def slot_seen(self, sig):
         """A slot poll result. The list follows the slot once the same change has been seen twice in a row,
         so a cartridge half way in or a flaky contact does not reload it."""
@@ -1502,6 +1534,8 @@ class MainWindow(QMainWindow):
         self.busy = False
         QTimer.singleShot(0, self._run_queued)
         self.set_progress_visible(False)
+        if job != 'state':
+            self.writer_works()
         if job in ('rtc_read', 'rtc_set'):
             if self.clock_dlg:
                 self.clock_dlg.show_result(result)
@@ -1513,9 +1547,15 @@ class MainWindow(QMainWindow):
             journal.end(self.snap_dir())
         if job == 'state':
             st = result['state']
+            if st == 'absent':
+                self.writer_works()     # a replug starts afresh
+                self.told.clear()
+            elif ((st == 'cold' or st == 'warm' != self.state) and time.monotonic() < self.next_try):
+                self.update_buttons()   # it failed a moment ago: its card stays until the next try
+                return
             if st == 'cold':
                 self.show_state('cold')
-                self.start('wake', settings_dialog.get(self.settings, 'firmware'))
+                self.start('wake', settings_dialog.get(self.settings, 'firmware'), auto=True)
                 return
             self.show_state(st)
             if st == 'warm' and settings_dialog.get(self.settings, 'auto_read'):
@@ -1694,7 +1734,9 @@ class MainWindow(QMainWindow):
         self.set_progress_visible(False)
         kind = self.worker.error_kind
         # the writer itself failed (not the cart or the file): say so in the writer's card until it answers again
-        stuck = {'timeout': 'stuck', 'usb': 'stuck', 'busy': 'busy'}.get(kind)
+        stuck = {'timeout': 'stuck', 'usb': 'stuck', 'busy': 'busy', 'denied': 'denied'}.get(kind)
+        if stuck or job == 'wake':
+            self.writer_failed()
         if job == 'state':
             if stuck and stuck != self.state:
                 self.append_log(tr('Error ({job}): {msg}', job=tr('comprobación del grabador'), msg=msg))
@@ -1705,7 +1747,14 @@ class MainWindow(QMainWindow):
         if stuck:
             self.show_state(stuck)
         if getattr(self, 'job_auto', False):
-            self.update_buttons()       # the app started it by itself: the log and the card say enough
+            # the app started it by itself: the log and the card say enough, except for what keeps the writer
+            # from working at all, told in a window once per plugging in
+            self.update_buttons()
+            if (job == 'wake' or kind == 'denied') and msg not in self.told:
+                self.told.add(msg)
+                box = QMessageBox(QMessageBox.Warning, tr('No se pudo completar'), msg, QMessageBox.Ok, self)
+                box.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+                box.exec()
             return
         if job in ('rtc_read', 'rtc_set') and self.clock_dlg:
             self.clock_dlg.show_error(msg)
